@@ -99,6 +99,13 @@ end
 pqt gen script.lua --out events.parquet
 ```
 
+### Extensions
+
+```sh
+pqt ext install httpfs
+pqt ext list
+```
+
 ### Serving and speaking MCP
 
 `pqt serve` opens an HTTP door with a JSON API: `GET /health`, `GET /tables`,
