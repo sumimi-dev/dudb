@@ -7,7 +7,7 @@ rather than by a person: a linter that reads a query's plan, a validator that
 runs sqllogictest files, a data generator driven by Lua, an HTTP door for a web
 app, and an MCP server.
 
-The binary is called `pqt`.
+The binary is called `dudb`.
 
 ## Install
 
@@ -22,22 +22,22 @@ from source.)
 ## Use
 
 ```sh
-pqt --db analytics.duckdb sql "SELECT country, count(*) FROM events GROUP BY 1"
-pqt --db analytics.duckdb lint "SELECT * FROM events JOIN sessions USING (id)"
-pqt validate tests/events.slt
-pqt gen script.lua --out events.parquet
-pqt --db analytics.duckdb serve --port 8787
-pqt --db analytics.duckdb mcp
+dudb --db analytics.duckdb sql "SELECT country, count(*) FROM events GROUP BY 1"
+dudb --db analytics.duckdb lint "SELECT * FROM events JOIN sessions USING (id)"
+dudb validate tests/events.slt
+dudb gen script.lua --out events.parquet
+dudb --db analytics.duckdb serve --port 8787
+dudb --db analytics.duckdb mcp
 ```
 
 ### Running a query
 
-`pqt sql` prints a table by default, and `--format json` or `--format jsonl`
+`dudb sql` prints a table by default, and `--format json` or `--format jsonl`
 when a program is reading it. `--json` gives the whole answer as one object,
 with the rows, the row count and how long it took.
 
 ```sh
-pqt --json sql "SELECT 1 AS one, 'two' AS two"
+dudb --json sql "SELECT 1 AS one, 'two' AS two"
 ```
 
 ```json
@@ -51,13 +51,13 @@ pqt --json sql "SELECT 1 AS one, 'two' AS two"
 
 ### Linting a query
 
-`pqt lint` asks DuckDB for the plan and says what is expensive about it: a
+`dudb lint` asks DuckDB for the plan and says what is expensive about it: a
 table read with no filter, a join with nothing to join on, a sort of every
 row. It exits with 1 when something is an error rather than a warning, so it
 can sit in a pipeline.
 
 ```sh
-pqt lint "SELECT * FROM a, b"
+dudb lint "SELECT * FROM a, b"
 ```
 
 ```
@@ -66,7 +66,7 @@ pqt lint "SELECT * FROM a, b"
 
 ### Validating queries
 
-`pqt validate` runs sqllogictest files: `statement ok`, `statement error`,
+`dudb validate` runs sqllogictest files: `statement ok`, `statement error`,
 and `query` with the expected rows after a `----` line. The sort modes
 `rowsort` and `valuesort` are understood.
 
@@ -84,7 +84,7 @@ SELECT a, b FROM t;
 
 ### Generating data
 
-`pqt gen` runs a Lua script. The script calls `emit{...}` once per row; the
+`dudb gen` runs a Lua script. The script calls `emit{...}` once per row; the
 columns are either declared by the script or worked out from the first row.
 
 ```lua
@@ -96,23 +96,23 @@ end
 ```
 
 ```sh
-pqt gen script.lua --out events.parquet
+dudb gen script.lua --out events.parquet
 ```
 
 ### Extensions
 
 ```sh
-pqt ext install httpfs
-pqt ext list
+dudb ext install httpfs
+dudb ext list
 ```
 
 ### Serving and speaking MCP
 
-`pqt serve` opens an HTTP door with a JSON API: `GET /health`, `GET /tables`,
+`dudb serve` opens an HTTP door with a JSON API: `GET /health`, `GET /tables`,
 `GET /schema`, `POST /query` and `POST /lint`. The web app that draws the
 charts is a separate project; this is only the door it knocks on.
 
-`pqt mcp` speaks MCP over stdin and stdout, with three tools: `sql`, `lint`
+`dudb mcp` speaks MCP over stdin and stdout, with three tools: `sql`, `lint`
 and `tables`. It is the same tool set a person would use from the shell, so an
 agent and a human read the same database the same way.
 

@@ -1,4 +1,4 @@
-//! pqt — the DuckDB distribution for AI agents.
+//! dudb — the DuckDB distribution for AI agents.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ use dudb::validate;
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "pqt",
+    name = "dudb",
     version,
     about = "A DuckDB distribution for AI agents",
     long_about = "DuckDB, with the parts an agent needs: a query linter, a \

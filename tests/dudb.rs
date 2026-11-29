@@ -1,4 +1,4 @@
-//! End-to-end tests: the six things `pqt` does, and the JSON they answer in.
+//! End-to-end tests: the six things `dudb` does, and the JSON they answer in.
 
 use dudb::db;
 use dudb::gen;
@@ -160,7 +160,7 @@ fn the_generator_works_out_the_columns_by_itself() {
 
 #[test]
 fn the_command_line_answers_in_json() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pqt"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dudb"))
         .args(["--json", "sql", "SELECT 1 AS one"])
         .output()
         .expect("the command runs");
@@ -173,7 +173,7 @@ fn the_command_line_answers_in_json() {
 
 #[test]
 fn the_command_line_prints_a_table() {
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_pqt"))
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_dudb"))
         .args(["sql", "SELECT 1 AS one, 'two' AS two"])
         .output()
         .expect("the command runs");

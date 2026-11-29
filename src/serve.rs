@@ -19,20 +19,20 @@ use crate::sql;
 pub fn serve(connection: Arc<Mutex<Connection>>, host: &str, port: u16) -> Result<()> {
     let listener = TcpListener::bind((host, port))?;
     let address = listener.local_addr()?;
-    eprintln!("pqt serve: listening on http://{address}");
+    eprintln!("dudb serve: listening on http://{address}");
 
     for stream in listener.incoming() {
         let stream = match stream {
             Ok(stream) => stream,
             Err(error) => {
-                eprintln!("pqt serve: {error}");
+                eprintln!("dudb serve: {error}");
                 continue;
             }
         };
         let connection = Arc::clone(&connection);
         std::thread::spawn(move || {
             if let Err(error) = handle(stream, connection) {
-                eprintln!("pqt serve: {error}");
+                eprintln!("dudb serve: {error}");
             }
         });
     }
