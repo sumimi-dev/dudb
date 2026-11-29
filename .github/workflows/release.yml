@@ -47,9 +47,9 @@ jobs:
         id: published
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if curl -s -H "User-Agent: release-ci" \
-               "https://crates.io/api/v1/crates/${{ env.CRATE_NAME }}/$version" \
-               | grep -q '"crate"'; then
+          status=$(curl -s -o /dev/null -w "%{http_code}" -H "User-Agent: release-ci" \
+            "https://crates.io/api/v1/crates/${{ env.CRATE_NAME }}/$version")
+          if [ "$status" = "200" ]; then
             echo "already=true" >> $GITHUB_OUTPUT
             echo "${{ env.CRATE_NAME }} $version is already on crates.io"
           else
