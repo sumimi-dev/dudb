@@ -1,6 +1,127 @@
 # dudb
 
-> Initialized via x repo init.
+A DuckDB distribution for AI agents.
 
-Repository: sumimi-dev/dudb
-Default branch: main
+DuckDB is the engine; this is the part that makes it usable by a program
+rather than by a person: a linter that reads a query's plan, a validator that
+runs sqllogictest files, a data generator driven by Lua, an HTTP door for a web
+app, and an MCP server.
+
+The binary is called `pqt`.
+
+## Install
+
+```sh
+cargo install dudb
+```
+
+DuckDB 2.0 is linked in, so the binary is one self-contained file: copy it and
+run it. (Building it takes a while the first time, because DuckDB is compiled
+from source.)
+
+## Use
+
+```sh
+pqt --db analytics.duckdb sql "SELECT country, count(*) FROM events GROUP BY 1"
+pqt --db analytics.duckdb lint "SELECT * FROM events JOIN sessions USING (id)"
+pqt validate tests/events.slt
+pqt gen script.lua --out events.parquet
+pqt --db analytics.duckdb serve --port 8787
+pqt --db analytics.duckdb mcp
+```
+
+### Running a query
+
+`pqt sql` prints a table by default, and `--format json` or `--format jsonl`
+when a program is reading it. `--json` gives the whole answer as one object,
+with the rows, the row count and how long it took.
+
+```sh
+pqt --json sql "SELECT 1 AS one, 'two' AS two"
+```
+
+```json
+{
+  "columns": ["one", "two"],
+  "rows": [{ "one": 1, "two": "two" }],
+  "row_count": 1,
+  "elapsed_ms": 0.4
+}
+```
+
+### Linting a query
+
+`pqt lint` asks DuckDB for the plan and says what is expensive about it: a
+table read with no filter, a join with nothing to join on, a sort of every
+row. It exits with 1 when something is an error rather than a warning, so it
+can sit in a pipeline.
+
+```sh
+pqt lint "SELECT * FROM a, b"
+```
+
+```
+  error  cartesian-product      joins two tables without a condition, so every row meets every row
+```
+
+### Validating queries
+
+`pqt validate` runs sqllogictest files: `statement ok`, `statement error`,
+and `query` with the expected rows after a `----` line. The sort modes
+`rowsort` and `valuesort` are understood.
+
+```
+statement ok
+CREATE TABLE t (a INT, b TEXT);
+
+query IT rowsort
+SELECT a, b FROM t;
+
+----
+1  one
+2  two
+```
+
+### Generating data
+
+`pqt gen` runs a Lua script. The script calls `emit{...}` once per row; the
+columns are either declared by the script or worked out from the first row.
+
+```lua
+columns = { id = "BIGINT", country = "VARCHAR" }
+
+for i = 1, 1000 do
+  emit { id = i, country = "US" }
+end
+```
+
+```sh
+pqt gen script.lua --out events.parquet
+```
+
+### Serving and speaking MCP
+
+`pqt serve` opens an HTTP door with a JSON API: `GET /health`, `GET /tables`,
+`GET /schema`, `POST /query` and `POST /lint`. The web app that draws the
+charts is a separate project; this is only the door it knocks on.
+
+`pqt mcp` speaks MCP over stdin and stdout, with three tools: `sql`, `lint`
+and `tables`. It is the same tool set a person would use from the shell, so an
+agent and a human read the same database the same way.
+
+## Release
+
+The version lives in `Cargo.toml`. To cut a release:
+
+```sh
+# bump the version, then:
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions then publishes the crate to crates.io, builds the binaries for
+macOS, Linux and Windows, and puts them in a GitHub release.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

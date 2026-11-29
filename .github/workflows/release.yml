@@ -1,0 +1,116 @@
+# Cutting a release:
+#
+#   1. bump the version in Cargo.toml
+#   2. git tag v0.1.0 && git push origin v0.1.0
+#
+# This workflow then publishes the crate to crates.io, builds the binaries for
+# the three platforms, and puts them in a GitHub release.
+#
+# The crate is published with the CARGO_REGISTRY_TOKEN secret. If the
+# repository is set up for trusted publishing on crates.io instead, drop the
+# token and the publish step will use OIDC.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  crate:
+    name: Publish to crates.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: The tag has to match the version
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          tag=${GITHUB_REF#refs/tags/v}
+          if [ "$version" != "$tag" ]; then
+            echo "the tag is $tag, but Cargo.toml says $version"
+            exit 1
+          fi
+
+      - run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  binaries:
+    name: The binary for ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            name: dudb-macos-arm64
+            archive: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            name: dudb-macos-x64
+            archive: tar.gz
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            name: dudb-linux-x64
+            archive: tar.gz
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: dudb-windows-x64
+            archive: zip
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p "dist/${{ matrix.name }}"
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            cp "target/${{ matrix.target }}/release/pqt.exe" "dist/${{ matrix.name }}/pqt.exe"
+          else
+            cp "target/${{ matrix.target }}/release/pqt" "dist/${{ matrix.name }}/pqt"
+          fi
+          if [ "${{ matrix.archive }}" = "zip" ]; then
+            cd dist && 7z a "${{ matrix.name }}.zip" "./${{ matrix.name }}/*"
+          else
+            cd dist && tar czf "${{ matrix.name }}.tar.gz" "./${{ matrix.name }}"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/${{ matrix.name }}.*
+
+  release:
+    name: The GitHub release
+    needs: [crate, binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*/*
+          generate_release_notes: true
