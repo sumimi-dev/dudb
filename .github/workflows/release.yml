@@ -37,6 +37,10 @@ jobs:
       - name: The tag has to match the version
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "${GITHUB_REF#refs/tags/}" = "$GITHUB_REF" ]; then
+            echo "this run was not started by a tag, so there is nothing to compare"
+            exit 0
+          fi
           tag=${GITHUB_REF#refs/tags/v}
           if [ "$version" != "$tag" ]; then
             echo "the tag is $tag, but Cargo.toml says $version"
@@ -123,12 +127,23 @@ jobs:
     name: The GitHub release
     needs: [binaries]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag of this release
+        id: tag
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "tag=v$version" >> $GITHUB_OUTPUT
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.tag }}
           files: dist/*/*
           generate_release_notes: true
