@@ -48,7 +48,7 @@ jobs:
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if curl -s -H "User-Agent: release-ci" \
-               "https://crates.io/api/v1/crates/${{ env.CRATE_NAME }}-$version" \
+               "https://crates.io/api/v1/crates/${{ env.CRATE_NAME }}/$version" \
                | grep -q '"crate"'; then
             echo "already=true" >> $GITHUB_OUTPUT
             echo "${{ env.CRATE_NAME }} $version is already on crates.io"
@@ -121,7 +121,7 @@ jobs:
 
   release:
     name: The GitHub release
-    needs: [crate, binaries]
+    needs: [binaries]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
