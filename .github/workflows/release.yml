@@ -77,19 +77,15 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             name: dudb-macos-arm64
-            archive: tar.gz
           - os: macos-latest
             target: x86_64-apple-darwin
             name: dudb-macos-x64
-            archive: tar.gz
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             name: dudb-linux-x64
-            archive: tar.gz
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             name: dudb-windows-x64
-            archive: zip
     steps:
       - uses: actions/checkout@v4
 
@@ -107,15 +103,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p "dist/${{ matrix.name }}"
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            cp "target/${{ matrix.target }}/release/dudb.exe" "dist/${{ matrix.name }}/dudb.exe"
+          if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
+            cp "target/${{ matrix.target }}/release/pqt.exe" "dist/${{ matrix.name }}/pqt.exe"
           else
-            cp "target/${{ matrix.target }}/release/dudb" "dist/${{ matrix.name }}/dudb"
+            cp "target/${{ matrix.target }}/release/pqt" "dist/${{ matrix.name }}/pqt"
           fi
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            cd dist && 7z a "${{ matrix.name }}.zip" "./${{ matrix.name }}/*"
+          cd dist
+          if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
+            # The Windows tar cannot write xz, so python does it.
+            python -c "import tarfile; t = tarfile.open('${{ matrix.name }}.tar.xz', 'w:xz'); t.add('${{ matrix.name }}'); t.close()"
           else
-            cd dist && tar czf "${{ matrix.name }}.tar.gz" "./${{ matrix.name }}"
+            tar -cJf "${{ matrix.name }}.tar.xz" "${{ matrix.name }}"
           fi
 
       - uses: actions/upload-artifact@v4
