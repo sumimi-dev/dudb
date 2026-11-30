@@ -104,9 +104,9 @@ jobs:
         run: |
           mkdir -p "dist/${{ matrix.name }}"
           if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
-            cp "target/${{ matrix.target }}/release/pqt.exe" "dist/${{ matrix.name }}/pqt.exe"
+            cp "target/${{ matrix.target }}/release/dudb.exe" "dist/${{ matrix.name }}/dudb.exe"
           else
-            cp "target/${{ matrix.target }}/release/pqt" "dist/${{ matrix.name }}/pqt"
+            cp "target/${{ matrix.target }}/release/dudb" "dist/${{ matrix.name }}/dudb"
           fi
           cd dist
           if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ]; then
