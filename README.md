@@ -1,5 +1,7 @@
 # dudb
 
+[简体中文](README.zh-CN.md) | English
+
 A DuckDB distribution for AI agents.
 
 DuckDB is the engine; this is the part that makes it usable by a program
