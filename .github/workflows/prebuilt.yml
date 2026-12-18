@@ -20,6 +20,10 @@ on:
     branches: [main]
     paths: ['Cargo.lock']
   workflow_dispatch:
+    inputs:
+      targets:
+        description: 'The targets to build, comma-separated (empty means all of them)'
+        default: ''
 
 permissions:
   contents: write
@@ -29,6 +33,8 @@ jobs:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    # **One target at a time is enough** — the dispatch says which ones.
+    if: ${{ inputs.targets == '' || contains(inputs.targets, matrix.target) }}
     strategy:
       fail-fast: false
       matrix:
