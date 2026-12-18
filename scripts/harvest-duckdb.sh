@@ -123,9 +123,17 @@ build_with_cmake() {
   mv "$work/duckdb-$version" "$src"
 
   cat > "$src/extension/extension_config_local.cmake" <<'EOF'
-# **httpfs** — the extension that reads https and s3. It is not in the
-# tree; it lives in its own repository, and this file is what asks for it.
-duckdb_extension_load(httpfs)
+# **httpfs** — the extension that reads https and s3. It is not in the tree;
+# it lives in its own repository, and this file is what asks for it.
+#
+# The repository and the commit are the ones DuckDB's own release builds
+# use for this version ⇒ ⇒ ⇒ so the extension is the one that belongs to
+# this DuckDB ⇒ ⇒ ⇒. Without them the build looks for a directory in the
+# tree and does not find one.
+duckdb_extension_load(httpfs
+    GIT_URL https://github.com/duckdb/duckdb-httpfs
+    GIT_TAG f71cfdb4bff85b9e15b1f3b842d9aa395aff0167
+)
 duckdb_extension_statically_link(httpfs)
 EOF
 
