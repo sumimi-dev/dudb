@@ -1,0 +1,98 @@
+# **The prebuilt DuckDB** — compile it once per target, publish it, and let
+# the products link it.
+#
+# Compiling DuckDB's amalgamation is 91% to 95% of a product build (measured
+# in sumimi's release CI: 11.5 to 20.8 minutes per target, on a 4-core
+# runner). This workflow does it **once**, and puts the library on a release
+# tagged with the DuckDB version — so a product can link it instead of
+# compiling it again.
+#
+# The trigger is the lock file: the DuckDB version moves when the lock file
+# moves, and only then is there something new to publish.
+#
+# The compiler is the platform's own: the library has to match the platform
+# the official extensions are built with (libc++ on macOS, libstdc++ on
+# Linux, MSVC on Windows), or an extension that loads will crash the process.
+name: The prebuilt DuckDB
+
+on:
+  push:
+    branches: [main]
+    paths: ['Cargo.lock']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-13
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+          - target: aarch64-pc-windows-msvc
+            os: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Compile DuckDB and package it
+        run: ./scripts/harvest-duckdb.sh out
+
+      - name: The package is the asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: duckdb-${{ matrix.target }}
+          path: out/*.tar.xz
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+
+      - name: Put them on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # **The version** is in the file names: duckdb-<version>-<target>.tar.xz
+          package="$(find out -name 'duckdb-*.tar.xz' | head -1)"
+          name="$(basename "$package")"
+          version="${name#duckdb-}"
+          version="${version%-*.tar.xz}"
+          tag="duckdb-$version"
+          echo "the version is $version, the tag is $tag"
+
+          notes="DuckDB $version, compiled here once per target.
+          The product links this instead of compiling the amalgamation
+          (that compilation is 91% to 95% of a build)."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" out/*/*.tar.xz --clobber
+          else
+            gh release create "$tag" out/*/*.tar.xz \
+              --title "DuckDB $version" --notes "$notes"
+          fi

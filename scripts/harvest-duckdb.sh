@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# **The prebuilt DuckDB** — compile it once, publish it, and let everybody
+# else link it.
+#
+#   scripts/harvest-duckdb.sh <out-dir>
+#
+# Compiling DuckDB's amalgamation is 91% to 95% of a product build (measured:
+# 11.5 to 20.8 minutes per target in sumimi's release CI, 2m24s on a
+# 16-core Mac). This script compiles it **once per target** and packages it,
+# so that a product can link it instead of compiling it again.
+#
+# What it does:
+#
+#   1. **compiles DuckDB** — dudb's own build does it (the same crate, the
+#      same features: `parquet` and `json` are in there, and `core_functions`
+#      always is)
+#   2. **takes the library out** of the build directory
+#   3. **merges the registration archive into it** — the one that registers the
+#      statically linked extensions. The linker pulls a member out of an
+#      archive only when something asks for it, and nothing asks for the
+#      registration ⇒ ⇒ ⇒ so it has to be forced in ⇒ ⇒ ⇒ and forcing it in
+#      after the library has been processed leaves its own references
+#      unresolved ⇒ ⇒ ⇒ one archive with the whole-archive flag on it has
+#      neither problem ⇒ ⇒ ⇒
+#   4. **writes the version** the library was compiled from — an extension is
+#      built for one DuckDB version, and the product has to know which
+#
+# The package is a tarball: `libduckdb_static.a`, `duckdb.h`, `version.txt`
+# and `features.txt`.
+
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+out="${1:?the directory the package goes into}"
+
+cd "$repo"
+
+# **The version** — the crate's version encodes DuckDB's (1.20001.0 is 2.0.1).
+encoded="$(awk '/^name = "libduckdb-sys"/{getline; print $3}' Cargo.lock | tr -d '"')"
+if [[ -z "$encoded" ]]; then
+  echo "the lock file does not say which libduckdb-sys this is" >&2
+  exit 1
+fi
+version="$(python3 - "$encoded" <<'PY'
+import sys
+encoded = int(sys.argv[1].split('.')[1])
+print(f"{encoded // 10000}.{(encoded // 100) % 100}.{encoded % 100}")
+PY
+)"
+
+# **The target** — the host, because the package is built on the machine that
+# will run it: the compiler has to match the platform the official extensions
+# are built with (libc++ on macOS, libstdc++ on Linux, MSVC on Windows).
+target="$(rustc -vV | awk '/^host:/{print $2}')"
+
+echo "compiling DuckDB $version for $target — this is the slow part"
+cargo build --release --lib
+
+# **The platform's names.** The `cc` crate writes `libduckdb.a` on unix and
+# `duckdb.lib` on MSVC, and the linker looks for `libduckdb_static.a` and
+# `duckdb_static.lib` respectively.
+if [[ "$target" == *windows* ]]; then
+  library_name="duckdb.lib"
+  registration_name="duckdb_static_extension_autoregister.lib"
+  final_name="duckdb_static.lib"
+else
+  library_name="libduckdb.a"
+  registration_name="libduckdb_static_extension_autoregister.a"
+  final_name="libduckdb_static.a"
+fi
+
+lib="$(find "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name" -print0 \
+  | xargs -0 ls -t 2>/dev/null | head -1)"
+if [[ -z "$lib" ]]; then
+  echo "the DuckDB library is not there — the build did not make one" >&2
+  exit 1
+fi
+outdir="$(dirname "$lib")"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+if [[ "$target" == *windows* ]]; then
+  # **MSVC's librarian** — it takes the libraries and writes one out.
+  lib.exe /NOLOGO /OUT:"$work/$final_name" "$lib" "$outdir/$registration_name"
+else
+  cp "$lib" "$work/$final_name"
+  mkdir -p "$work/extract"
+  (
+    cd "$work/extract"
+    ar -x "$outdir/$registration_name"
+    ar -r "../$final_name" ./*.o
+  )
+  rm -rf "$work/extract"
+fi
+
+header="$(find "$repo/target/duckdb-sources" -name duckdb.h -print0 2>/dev/null \
+  | xargs -0 ls -t 2>/dev/null | head -1 || true)"
+if [[ -n "$header" ]]; then
+  cp "$header" "$work/duckdb.h"
+fi
+
+echo "$version" > "$work/version.txt"
+# **What is inside** — the extensions that were compiled in. The product reads
+# this to know whether it can read parquet without downloading anything.
+cat > "$work/features.txt" <<'EOF'
+core_functions
+parquet
+json
+EOF
+
+mkdir -p "$out"
+package="$out/duckdb-$version-$target.tar.xz"
+tar cJf "$package" -C "$work" .
+echo "packaged $package:"
+ls -la "$work" | sed 's/^/  /'
