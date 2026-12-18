@@ -617,6 +617,15 @@ if [[ "$mode" == "cmake" ]]; then
 
   build_loader "$work/duckdb-src" "$work/cmake" "$work/loader.a"
 
+  # **The ledger** — what each piece is worth. The capabilities are the
+  # surprise: the built-in HTTP client is a single header with a great deal
+  # of code in it.
+  echo "the pieces:"
+  local piece_name
+  for piece_name in "${pieces[@]}" "$work/loader.a"; do
+    printf '  %10d  %s\n' "$(wc -c < "$piece_name")" "$(basename "$piece_name")"
+  done
+
   merge_into_one "$pkg/$final_name" "${pieces[@]}" "$work/loader.a"
 
   collect_deps
