@@ -21,9 +21,10 @@
 # What it does:
 #
 #   1. **compiles DuckDB**
-#   2. **takes the library out** of the build directory
-#   3. **merges the registration archive into it** — the one that registers the
-#      statically linked extensions. The linker pulls a member out of an
+#   2. **takes the pieces out** of the build directory — the library, the
+#      extensions that are compiled in, the capabilities DuckDB builds, and
+#      the loader that registers them
+#   3. **merges them into one archive** — the linker pulls a member out of an
 #      archive only when something asks for it, and nothing asks for the
 #      registration ⇒ ⇒ ⇒ so it has to be forced in ⇒ ⇒ ⇒ and forcing it in
 #      after the library has been processed leaves its own references
@@ -33,7 +34,9 @@
 #      built for one DuckDB version, and the product has to know which
 #
 # The package is a tarball: `libduckdb_static.a`, `duckdb.h`, `version.txt`
-# and `features.txt`.
+# and `features.txt`. The cmake build also needs the TLS libraries httpfs
+# reads https through ⇒ ⇒ ⇒ those are in `deps/`, and `link.txt` says what
+# the product has to link after the library.
 
 set -euo pipefail
 
@@ -52,58 +55,145 @@ MSVC=""
 OPENSSL_ROOT="${OPENSSL_ROOT:-/usr}"
 CURL_ROOT="${CURL_ROOT:-/usr}"
 work=""
+pkg=""
 
-# **One archive** — the library and the registration of the statically linked
-# extensions go into one file (see the note at the top).
-stage_library() {
-  local main="$1"
+# **The name** — the cmake build has httpfs inside and the amalgamation does
+# not, so the two packages have different names on the same release.
+package_suffix=""
+
+# **What is inside** — the extensions that are compiled in.
+features=()
+
+# **The TLS libraries** — what the product has to link after the library: the
+# name, and `:static` when the archive that travels with the package is the
+# one to use.
+link_lines=()
+
+# **Where to look for them** — the directories the product's link has to be
+# told about.
+link_search=()
+
+# **One archive** — the pieces are unpacked and put back under names that
+# cannot collide: `ar -r` replaces a member that is already in the archive,
+# and two archives can have a member with the same name.
+merge_into_one() {
+  local out_file="$1"
   shift
   if [[ "$target" == *windows* ]]; then
     # **MSVC's librarian** — it takes the libraries and writes one out.
     # **The dash form** — Git Bash turns an argument that starts with a slash
     # into a Windows path (`/NOLOGO` becomes `C:\Program Files\Git\NOLOGO`).
-    MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO -OUT:"$work/$final_name" "$main" "$@"
+    MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO -OUT:"$out_file" "$@"
     return
   fi
-  cp "$main" "$work/$final_name"
-  local extra
-  for extra in "$@"; do
-    mkdir -p "$work/extract"
+  local staging="$work/merge"
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  local index=0
+  local src dir obj
+  for src in "$@"; do
+    dir="$staging/$index"
+    mkdir -p "$dir"
     (
-      cd "$work/extract"
-      ar -x "$extra"
-      ar -r "../$final_name" ./*.o
+      cd "$dir"
+      ar -x "$src"
     )
-    rm -rf "$work/extract"
+    for obj in "$dir"/*.o; do
+      [[ -f "$obj" ]] || continue
+      cp "$obj" "$staging/$(printf '%03d' "$index")-$(basename "$obj")"
+    done
+    index=$((index + 1))
   done
+  rm -f "$out_file"
+  ar -rcs "$out_file" "$staging"/*.o
 }
 
-# **The package** — the library, the header, the version, and what is inside.
+# **The newest file with that name** — the loop is not a pipe on purpose:
+# `xargs` runs its command once with nothing to do, and then the script would
+# take the current directory.
+find_newest() {
+  local newest=""
+  while IFS= read -r -d '' found; do
+    if [[ -z "$newest" || "$found" -nt "$newest" ]]; then
+      newest="$found"
+    fi
+  done < <(find "$@" -type f -print0 2>/dev/null)
+  echo "$newest"
+}
+
+# **How many jobs** — the machine's cores.
+jobs_count() {
+  local n=""
+  if command -v nproc >/dev/null 2>&1; then
+    n="$(nproc)"
+  elif command -v sysctl >/dev/null 2>&1; then
+    n="$(sysctl -n hw.ncpu)"
+  fi
+  echo "${n:-4}"
+}
+
+# **Where the archive of that library is** — the static one, if the platform
+# has it. The product is one file to deploy ⇒ ⇒ ⇒ so the libraries it needs
+# have to be the static ones ⇒ ⇒ ⇒ but not every platform has them.
+#
+# **The TLS libraries are looked for in their own root** — the headers and
+# the archive have to be the same version, and the platform's own are in
+# different places.
+static_archive_path() {
+  local lib="$1"
+  local dirs=()
+  case "$lib" in
+    ssl | crypto)
+      dirs=("$OPENSSL_ROOT/lib")
+      [[ "$OPENSSL_ROOT" == "/usr" ]] && dirs+=(/usr/lib /usr/lib64 /usr/lib/*-linux-gnu)
+      ;;
+    curl)
+      dirs=("$CURL_ROOT/lib")
+      [[ "$CURL_ROOT" == "/usr" ]] && dirs+=(/usr/lib /usr/lib64 /usr/lib/*-linux-gnu)
+      ;;
+    *)
+      dirs=(/usr/lib /usr/lib64 /usr/local/lib /usr/lib/*-linux-gnu)
+      ;;
+  esac
+  local dir
+  for dir in "${dirs[@]}"; do
+    if [[ -f "$dir/lib${lib}.a" ]]; then
+      echo "$dir/lib${lib}.a"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# **The package** — the library, the header, the version, what is inside, and
+# the TLS libraries the product has to link after it.
 write_package() {
-  local header
-  header="$(find "$repo/target/duckdb-sources" -name duckdb.h -print0 2>/dev/null \
-    | xargs -0 ls -t 2>/dev/null | head -1 || true)"
-  if [[ -n "$header" ]]; then
-    cp "$header" "$work/duckdb.h"
+  local header="$1"
+  if [[ -n "$header" && -f "$header" ]]; then
+    cp "$header" "$pkg/duckdb.h"
   fi
 
-  echo "$version" > "$work/version.txt"
-  # **What is inside** — the extensions that were compiled in. The product
-  # reads this to know what it can do without downloading anything.
+  echo "$version" > "$pkg/version.txt"
+  printf '%s\n' "${features[@]}" > "$pkg/features.txt"
+
+  # **What to link** — one line per library: the name, and `:static` when the
+  # archive that travels with the package is the one to use.
+  if [[ ${#link_lines[@]} -gt 0 ]]; then
+    printf '%s\n' "${link_lines[@]}" > "$pkg/link.txt"
+  fi
+  # **Where to look** — the directories the product's link has to be told
+  # about: the one the archives that travel with the package are in (that
+  # one is inside the package, so it is a relative path), and the platform's.
   {
-    echo "core_functions"
-    echo "parquet"
-    echo "json"
-    if [[ "$mode" == "cmake" ]]; then
-      echo "httpfs"
-    fi
-  } > "$work/features.txt"
+    echo "deps"
+    printf '%s\n' "${link_search[@]}"
+  } > "$pkg/link-search.txt"
 
   mkdir -p "$out"
-  package="$out/duckdb-$version-$target.tar.xz"
-  tar cJf "$package" -C "$work" .
+  package="$out/duckdb-$version-$target$package_suffix.tar.xz"
+  tar cJf "$package" -C "$pkg" .
   echo "packaged $package:"
-  ls -la "$work" | sed 's/^/  /'
+  ls -la "$pkg" | sed 's/^/  /'
 }
 
 # **DuckDB's own build** — the one that can have httpfs inside.
@@ -116,9 +206,11 @@ write_package() {
 # DuckDB's build reads for the extensions to fetch and to link statically.
 build_with_cmake() {
   local src="$work/duckdb-src"
+  local build="$work/cmake"
 
   echo "fetching the DuckDB $version source"
-  curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 \
+  # **HTTP/1.1** — some networks break the framing of the second version.
+  curl -fsSL --http1.1 --retry 3 --connect-timeout 30 --max-time 900 \
     -o "$work/duckdb.tar.gz" \
     "https://github.com/duckdb/duckdb/archive/refs/tags/v$version.tar.gz"
   tar xzf "$work/duckdb.tar.gz" -C "$work"
@@ -140,20 +232,152 @@ duckdb_extension_statically_link(httpfs)
 EOF
 
   echo "configuring"
-  cmake -S "$src" -B "$work/cmake" \
+  cmake -S "$src" -B "$build" \
     -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_SHARED_LIBS=OFF \
     -DBUILD_UNITTESTS=OFF \
     -DBUILD_SHELL=OFF \
     -DBUILD_BENCHMARKS=OFF \
     -DENABLE_SANITIZER=OFF \
     -DEXTENSION_STATIC_BUILD=1 \
-    -DOPENSSL_USE_STATIC_LIBS=ON \
-    -DCURL_STATIC_LIBS=ON \
+    -DSKIP_EXTENSIONS="icu" \
+    -DOPENSSL_USE_STATIC_LIBS="$openssl_static" \
+    -DCURL_USE_STATIC_LIBS="$curl_static" \
     -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT" \
     -DCURL_ROOT_DIR="$CURL_ROOT"
   echo "building — this is the slow part"
-  cmake --build "$work/cmake" -j"$(nproc 2>/dev/null || echo 4)" --target duckdb_static
+  cmake --build "$build" -j"$(jobs_count)" \
+    --target duckdb_static core_functions_extension parquet_extension json_extension httpfs_extension
+}
+
+# **The loader** — DuckDB registers the extensions that are compiled in
+# through a generated file: it calls the describe function of each one, and
+# the describe function is what pulls the extension out of its archive. The
+# cmake build writes that file for the programs it links, but not for the
+# library, so it is compiled here.
+#
+# **It is compiled into the program, not into an archive** — the linker drops
+# a member of an archive that nothing asks for ⇒ ⇒ ⇒ so the archive is
+# merged into the library and the whole of it is linked.
+build_loader() {
+  local src="$1"
+  local build="$2"
+  local out_file="$3"
+  local loader_src="$build/src/duckdb_static_extension_loader.c"
+  local autoregister_src="$src/extension/loader/static_extension_autoregister.cpp"
+
+  if [[ ! -f "$loader_src" ]]; then
+    echo "the cmake build did not write the loader ($loader_src)" >&2
+    exit 1
+  fi
+
+  local obj_dir="$work/loader"
+  rm -rf "$obj_dir"
+  mkdir -p "$obj_dir"
+
+  if [[ "$target" == *windows* ]]; then
+    (
+      cd "$obj_dir"
+      # **The dash form** — Git Bash turns an argument that starts with a
+      # slash into a Windows path.
+      MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /c /EHsc /DDUCKDB_STATIC_BUILD \
+        "/I$src/src/include" "$loader_src" "$autoregister_src"
+    )
+    local obj
+    local objects=()
+    for obj in "$obj_dir"/*.obj; do
+      [[ -f "$obj" ]] || continue
+      objects+=("$obj")
+    done
+    if [[ ${#objects[@]} -eq 0 ]]; then
+      echo "the loader did not compile" >&2
+      exit 1
+    fi
+    MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO -OUT:"$out_file" "${objects[@]}"
+    return
+  fi
+
+  # **Compiled as C++** — the template is C, but it is compiled with the same
+  # compiler as the file that calls it.
+  c++ -c -O2 -fPIC -DDUCKDB_STATIC_BUILD -I"$src/src/include" \
+    "$loader_src" -o "$obj_dir/loader.o"
+  c++ -c -O2 -fPIC -DDUCKDB_STATIC_BUILD \
+    "$autoregister_src" -o "$obj_dir/autoregister.o"
+  ar -rcs "$out_file" "$obj_dir/loader.o" "$obj_dir/autoregister.o"
+}
+
+# **The extensions that are compiled in** — the loader says which ones they
+# are: it is written at configure time from the same list the build used.
+#
+# Each one is an archive of its own: the extension is not in the library, and
+# the loader is what pulls it in. One line per extension: the name and where
+# the archive is.
+cmake_pieces() {
+  local build="$1"
+  local loader="$build/src/duckdb_static_extension_loader.c"
+  local names
+  names="$(sed -n 's|^// Registers the extensions: ||p' "$loader" | head -1)"
+  if [[ -z "$names" ]]; then
+    echo "the loader does not say which extensions are compiled in" >&2
+    exit 1
+  fi
+  echo "the extensions that are compiled in: $names" >&2
+
+  local name archive
+  for name in $names; do
+    archive="$(find_newest "$build" -name "lib${name}_extension.a")"
+    if [[ -z "$archive" ]]; then
+      archive="$(find_newest "$build" -name "libduckdb_${name}.a")"
+    fi
+    if [[ -z "$archive" ]]; then
+      echo "the archive of $name is not in the build" >&2
+      exit 1
+    fi
+    echo "$name $archive"
+  done
+}
+
+# **The TLS libraries** — httpfs reads https through OpenSSL and libcurl, so
+# the product needs them. They are not part of the DuckDB archive: they are
+# linked after it, and the ones the platform has as archives travel with the
+# package.
+collect_deps() {
+  local names=""
+  if command -v curl-config >/dev/null 2>&1; then
+    names="$(curl-config --static-libs 2>/dev/null || true)"
+  fi
+  if [[ -z "$names" ]]; then
+    names="-lssl -lcrypto -lcurl"
+  fi
+
+  local deps="$pkg/deps"
+  rm -rf "$deps"
+  mkdir -p "$deps"
+
+  local lib archive
+  for lib in $(echo "$names" | tr ' ' '\n' | sed -n 's|^-l||p'); do
+    # **The C++ runtime** — it is not ours: the product links it itself.
+    case "$lib" in
+      stdc++ | c++ | gcc_s | m) continue ;;
+    esac
+    archive="$(static_archive_path "$lib" || true)"
+    if [[ -n "$archive" ]]; then
+      cp "$archive" "$deps/"
+      link_lines+=("${lib}:static")
+      echo "  $lib — the archive travels with the package"
+    else
+      link_lines+=("$lib")
+      # **Where it is** — the product's link has to find it.
+      local dir
+      for dir in "$OPENSSL_ROOT/lib" "$CURL_ROOT/lib" /usr/lib /usr/lib64 \
+        /usr/local/lib /opt/homebrew/lib /usr/lib/*-linux-gnu; do
+        if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" || -f "$dir/lib${lib}.a" ]]; then
+          link_search+=("$dir")
+          break
+        fi
+      done
+      echo "  $lib — the platform's own"
+    fi
+  done
 }
 
 cd "$repo"
@@ -215,44 +439,94 @@ if [[ "$target" == *windows* ]]; then
   export "CARGO_TARGET_${triple}_LINKER=$MSVC/link.exe"
 fi
 
+# **Where pkg-config looks** — Homebrew's keg-only libraries are not on the
+# path, and on macOS they are the ones there are.
+pkg_extra=""
+prefix=""
+if command -v brew >/dev/null 2>&1; then
+  for formula in openssl openssl@3 curl; do
+    prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
+    if [[ -n "$prefix" && -d "$prefix/lib/pkgconfig" ]]; then
+      pkg_extra="$pkg_extra:$prefix/lib/pkgconfig"
+    fi
+  done
+fi
+if [[ -n "$pkg_extra" ]]; then
+  export PKG_CONFIG_PATH="${pkg_extra#:}:${PKG_CONFIG_PATH:-}"
+fi
+
+# **Where the TLS libraries are** — pkg-config says, and the platform's own
+# when it says nothing.
+OPENSSL_ROOT="$(pkg-config --variable=prefix openssl 2>/dev/null || true)"
+OPENSSL_ROOT="${OPENSSL_ROOT:-/usr}"
+CURL_ROOT="$(pkg-config --variable=prefix libcurl 2>/dev/null || true)"
+CURL_ROOT="${CURL_ROOT:-/usr}"
+echo "the TLS libraries: OpenSSL in $OPENSSL_ROOT, libcurl in $CURL_ROOT"
+
+# **Static or not** — the product is one file to deploy ⇒ ⇒ ⇒ so the TLS
+# libraries have to be the static ones ⇒ ⇒ ⇒ when the platform has them.
+openssl_static=OFF
+curl_static=OFF
+if [[ -f "$OPENSSL_ROOT/lib/libssl.a" ]]; then openssl_static=ON; fi
+if [[ -f "$CURL_ROOT/lib/libcurl.a" ]]; then curl_static=ON; fi
+echo "the TLS libraries: OpenSSL static=$openssl_static, libcurl static=$curl_static"
+
+# **Where pkg-config looks** — the TLS libraries' own directories come first:
+# the platform's own are for the platform.
+pkg_dirs="$OPENSSL_ROOT/lib/pkgconfig:$CURL_ROOT/lib/pkgconfig"
+if [[ -n "${PKG_CONFIG_PATH:-}" ]]; then
+  pkg_dirs="$pkg_dirs:$PKG_CONFIG_PATH"
+fi
+export PKG_CONFIG_PATH="$pkg_dirs"
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+pkg="$work/pkg"
+mkdir -p "$pkg"
 
 echo "compiling DuckDB $version for $target — this is the slow part"
 
 if [[ "$mode" == "cmake" ]]; then
+  # **The name** — this one has httpfs inside, and the amalgamation does not.
+  package_suffix="-httpfs"
   build_with_cmake
-  # **The cmake build's own output** — the library, and the loader that
-  # registers the statically linked extensions (httpfs among them).
-  lib="$(find "$work/cmake" -name "$final_name" -type f -print0 \
-    | xargs -0 -r ls -t 2>/dev/null | head -1)"
-  loader="$(find "$work/cmake" -name "*static_extension_loader*.a" -type f -print0 \
-    | xargs -0 -r ls -t 2>/dev/null | head -1)"
-  if [[ -z "$lib" ]]; then
+
+  # **The pieces** — the library, the extensions that are compiled in, the
+  # capabilities DuckDB builds, and the loader that registers them.
+  pieces=()
+  core="$(find_newest "$work/cmake" -name "$final_name")"
+  if [[ -z "$core" ]]; then
     echo "the cmake build did not make the library" >&2
     exit 1
   fi
-  stage_library "$lib" ${loader:+"$loader"}
-  write_package
+  pieces+=("$core")
+
+  name=""
+  piece=""
+  while read -r name piece; do
+    [[ -n "$name" ]] || continue
+    pieces+=("$piece")
+    # **What is inside** — the capabilities are not extensions: they are
+    # things DuckDB calls for every database, like the built-in HTTP client.
+    if [[ "$piece" == *"_extension.a" ]]; then
+      features+=("$name")
+    fi
+  done < <(cmake_pieces "$work/cmake")
+
+  build_loader "$work/duckdb-src" "$work/cmake" "$work/loader.a"
+
+  merge_into_one "$pkg/$final_name" "${pieces[@]}" "$work/loader.a"
+
+  collect_deps
+
+  write_package "$work/duckdb-src/src/include/duckdb.h"
   exit 0
 fi
 
 cargo build --release --lib
 
-# **The library** — the newest one the build made. The loop is not a pipe on
-# purpose: `xargs` runs its command once with nothing to do, and then the
-# script would copy the current directory.
-find_library() {
-  local newest=""
-  while IFS= read -r -d '' found; do
-    if [[ -z "$newest" || "$found" -nt "$newest" ]]; then
-      newest="$found"
-    fi
-  done < <(find "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name" -type f -print0)
-  echo "$newest"
-}
-
-lib="$(find_library)"
+# **The library** — the newest one the build made.
+lib="$(find_newest "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name")"
 if [[ -z "$lib" ]]; then
   # **The cache is half a cache** — it can restore the fingerprint of a build
   # without the build itself, and then cargo says everything is ready and
@@ -260,7 +534,7 @@ if [[ -z "$lib" ]]; then
   echo "the DuckDB library is not there — the build cache is incomplete; building again" >&2
   cargo clean -p libduckdb-sys
   cargo build --release --lib
-  lib="$(find_library)"
+  lib="$(find_newest "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name")"
   if [[ -z "$lib" ]]; then
     echo "the DuckDB library is still not there — the build did not make one" >&2
     exit 1
@@ -268,5 +542,10 @@ if [[ -z "$lib" ]]; then
 fi
 outdir="$(dirname "$lib")"
 
-stage_library "$lib" "$outdir/$registration_name"
-write_package
+# **The header** — the one the build made.
+header="$(find_newest "$repo/target/duckdb-sources" -name duckdb.h)"
+
+merge_into_one "$pkg/$final_name" "$lib" "$outdir/$registration_name"
+
+features=("core_functions" "parquet" "json")
+write_package "$header"
