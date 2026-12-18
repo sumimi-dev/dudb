@@ -473,6 +473,27 @@ collect_deps() {
     fi
   done
 
+  # **The siblings** — an archive is not the whole of a library: brotli's
+  # decoder wants the common part, and nothing says so. The archives with
+  # the same name in front of it are the ones.
+  local sibling name
+  for sibling in "$deps"/*.a; do
+    [[ -f "$sibling" ]] || continue
+    name="$(basename "$sibling" .a)"
+    for candidate in $(library_dirs); do
+      for other in "$candidate"/${name}*.a; do
+        [[ -f "$other" ]] || continue
+        if [[ -f "$deps/$(basename "$other")" ]]; then
+          continue
+        fi
+        cp "$other" "$deps/"
+        chmod u+w "$deps/$(basename "$other")"
+        link_lines+=("$(basename "$other" .a | sed 's/^lib//'):static")
+        echo "  $(basename "$other" .a | sed 's/^lib//') — the sibling of ${name#lib}"
+      done
+    done
+  done
+
   # **The frameworks** — on macOS the extension reads the system's
   # certificates, and the static libcurl reads the system's proxy settings.
   # Neither asks for them by name: they are what the archives need.
@@ -509,10 +530,12 @@ if [[ "$target" == *windows* ]]; then
   library_name="duckdb.lib"
   registration_name="duckdb_static_extension_autoregister.lib"
   final_name="duckdb_static.lib"
+  loader_name="duckdb_static_extension_loader.lib"
 else
   library_name="libduckdb.a"
   registration_name="libduckdb_static_extension_autoregister.a"
   final_name="libduckdb_static.a"
+  loader_name="libduckdb_static_extension_loader.a"
 fi
 
 # **The real tools on Windows.** Git Bash has a `link` of its own — a
@@ -615,18 +638,23 @@ if [[ "$mode" == "cmake" ]]; then
     fi
   done
 
-  build_loader "$work/duckdb-src" "$work/cmake" "$work/loader.a"
+  build_loader "$work/duckdb-src" "$work/cmake" "$pkg/$loader_name"
 
   # **The ledger** — what each piece is worth. The capabilities are the
   # surprise: the built-in HTTP client is a single header with a great deal
   # of code in it.
   echo "the pieces:"
-  local piece_name
-  for piece_name in "${pieces[@]}" "$work/loader.a"; do
+  piece_name=""
+  for piece_name in "${pieces[@]}" "$pkg/$loader_name"; do
     printf '  %10d  %s\n' "$(wc -c < "$piece_name")" "$(basename "$piece_name")"
   done
 
-  merge_into_one "$pkg/$final_name" "${pieces[@]}" "$work/loader.a"
+  merge_into_one "$pkg/$final_name" "${pieces[@]}"
+
+  # **How to link** — the loader first (the linker drops what nothing asks
+  # for, and nothing asks for the registration), then the library, then what
+  # the library needs after it.
+  link_lines=("duckdb_static_extension_loader:whole" "duckdb_static:static")
 
   collect_deps
 
@@ -657,6 +685,10 @@ outdir="$(dirname "$lib")"
 header="$(find_newest "$repo/target/duckdb-sources" -name duckdb.h)"
 
 merge_into_one "$pkg/$final_name" "$lib" "$outdir/$registration_name"
+
+# **How to link** — the whole archive: the registration is inside it, and
+# nothing references it.
+link_lines=("duckdb_static:whole")
 
 features=("core_functions" "parquet" "json")
 write_package "$header"
