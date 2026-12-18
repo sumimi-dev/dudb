@@ -81,8 +81,27 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 if [[ "$target" == *windows* ]]; then
+  # **The real tools.** Git Bash has a `link` of its own — a coreutils
+  # program — and it is on the PATH first, so the build would call that one
+  # instead of the Microsoft's. The Microsoft directory is the one that has
+  # both `link.exe` and `lib.exe`.
+  tools=""
+  for dir in $(echo "$PATH" | tr ':' '\n'); do
+    if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
+      tools="$dir"
+      break
+    fi
+  done
+  if [[ -z "$tools" ]]; then
+    echo "the MSVC tools are not on the PATH — the Windows image has them in the developer command prompt" >&2
+    exit 1
+  fi
+  echo "the MSVC tools are in $tools"
+  triple="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
+  export "CARGO_TARGET_${triple}_LINKER=$tools/link.exe"
+
   # **MSVC's librarian** — it takes the libraries and writes one out.
-  lib.exe /NOLOGO /OUT:"$work/$final_name" "$lib" "$outdir/$registration_name"
+  "$tools/lib.exe" /NOLOGO /OUT:"$work/$final_name" "$lib" "$outdir/$registration_name"
 else
   cp "$lib" "$work/$final_name"
   mkdir -p "$work/extract"
