@@ -52,7 +52,15 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # **The MSVC tools** — `lib.exe` is not on the PATH of a plain shell,
+      # and the script merges two libraries with it.
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+
+      # **bash** — the default shell on a Windows runner is PowerShell, and
+      # the script is a shell script.
       - name: Compile DuckDB and package it
+        shell: bash
         run: ./scripts/harvest-duckdb.sh out
 
       - name: The package is the asset
