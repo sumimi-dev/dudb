@@ -8,7 +8,9 @@
 # compiling it again.
 #
 # The trigger is the lock file: the DuckDB version moves when the lock file
-# moves, and only then is there something new to publish.
+# moves, and only then is there something new to publish. A dispatch can ask
+# for one target: the macOS runners' queue is hours long, and a target that
+# failed should not have to wait for the others.
 #
 # The compiler is the platform's own: the library has to match the platform
 # the official extensions are built with (libc++ on macOS, libstdc++ on
@@ -29,28 +31,42 @@ permissions:
   contents: write
 
 jobs:
+  # **Which targets** — the dispatch says, or all of them. The matrix is built
+  # here because a job's `if` is read before the matrix is expanded.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        run: |
+          python3 - "${{ inputs.targets }}" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          runner_for = {
+              "x86_64-unknown-linux-gnu": "ubuntu-latest",
+              "aarch64-unknown-linux-gnu": "ubuntu-24.04-arm",
+              "aarch64-apple-darwin": "macos-latest",
+              "x86_64-apple-darwin": "macos-13",
+              "x86_64-pc-windows-msvc": "windows-latest",
+              "aarch64-pc-windows-msvc": "windows-11-arm",
+          }
+          wanted = [t for t in sys.argv[1].split(",") if t] or list(runner_for)
+          unknown = [t for t in wanted if t not in runner_for]
+          if unknown:
+              sys.exit(f"no runner for {unknown}")
+          include = [{"target": t, "os": runner_for[t]} for t in wanted]
+          print("matrix=" + json.dumps({"include": include}))
+          PY
+
   build:
     name: ${{ matrix.target }}
+    needs: plan
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
-    # **One target at a time is enough** — the dispatch says which ones.
-    if: ${{ inputs.targets == '' || contains(inputs.targets, matrix.target) }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-13
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-          - target: aarch64-pc-windows-msvc
-            os: windows-11-arm
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -93,9 +109,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          packages="$(find out -name 'duckdb-*.tar.xz')"
+          if [ -z "$packages" ]; then
+            echo "there is no package to publish"
+            exit 1
+          fi
           # **The version** is in the file names: duckdb-<version>-<target>.tar.xz
-          package="$(find out -name 'duckdb-*.tar.xz' | head -1)"
-          name="$(basename "$package")"
+          name="$(basename "$(echo "$packages" | head -1)")"
           version="${name#duckdb-}"
           version="${version%-*.tar.xz}"
           tag="duckdb-$version"
@@ -105,8 +125,8 @@ jobs:
           The product links this instead of compiling the amalgamation
           (that compilation is 91% to 95% of a build)."
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" out/*/*.tar.xz --clobber
+            gh release upload "$tag" $packages --clobber
           else
-            gh release create "$tag" out/*/*.tar.xz \
+            gh release create "$tag" $packages \
               --title "DuckDB $version" --notes "$notes"
           fi
