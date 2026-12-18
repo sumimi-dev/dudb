@@ -72,7 +72,13 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # **No target cache** — the DuckDB objects are tens of gigabytes, they do
+      # not fit in the cache, and what comes back is half a build: the
+      # fingerprint without the library. The registry cache is still worth
+      # having.
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-targets: false
 
       # **The MSVC tools** — `lib.exe` is not on the PATH of a plain shell,
       # and the script merges two libraries with it.

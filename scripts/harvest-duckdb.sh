@@ -100,11 +100,32 @@ else
   final_name="libduckdb_static.a"
 fi
 
-lib="$(find "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name" -print0 \
-  | xargs -0 ls -t 2>/dev/null | head -1)"
+# **The library** — the newest one the build made. The loop is not a pipe on
+# purpose: `xargs` runs its command once with nothing to do, and then the
+# script would copy the current directory.
+find_library() {
+  local newest=""
+  while IFS= read -r -d '' found; do
+    if [[ -z "$newest" || "$found" -nt "$newest" ]]; then
+      newest="$found"
+    fi
+  done < <(find "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name" -type f -print0)
+  echo "$newest"
+}
+
+lib="$(find_library)"
 if [[ -z "$lib" ]]; then
-  echo "the DuckDB library is not there — the build did not make one" >&2
-  exit 1
+  # **The cache is half a cache** — it can restore the fingerprint of a build
+  # without the build itself, and then cargo says everything is ready and
+  # nothing is. Building again with a clean slate is the way out.
+  echo "the DuckDB library is not there — the build cache is incomplete; building again" >&2
+  cargo clean -p libduckdb-sys
+  cargo build --release --lib
+  lib="$(find_library)"
+  if [[ -z "$lib" ]]; then
+    echo "the DuckDB library is still not there — the build did not make one" >&2
+    exit 1
+  fi
 fi
 outdir="$(dirname "$lib")"
 
