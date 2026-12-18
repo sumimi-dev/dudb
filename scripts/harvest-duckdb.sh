@@ -60,7 +60,9 @@ stage_library() {
   shift
   if [[ "$target" == *windows* ]]; then
     # **MSVC's librarian** — it takes the libraries and writes one out.
-    "$MSVC/lib.exe" /NOLOGO /OUT:"$work/$final_name" "$main" "$@"
+    # **The dash form** — Git Bash turns an argument that starts with a slash
+    # into a Windows path (`/NOLOGO` becomes `C:\Program Files\Git\NOLOGO`).
+    MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO -OUT:"$work/$final_name" "$main" "$@"
     return
   fi
   cp "$main" "$work/$final_name"
