@@ -151,6 +151,17 @@ jobs_count() {
   echo "${n:-4}"
 }
 
+# **Where the libraries are** — the roots' own directories, the platform's,
+# and Homebrew's. One line per directory.
+library_dirs() {
+  local dir
+  printf '%s\n' "$OPENSSL_ROOT/lib" "$CURL_ROOT/lib" \
+    /usr/lib /usr/lib64 /usr/local/lib /opt/homebrew/lib
+  for dir in /usr/lib/*-linux-gnu; do
+    printf '%s\n' "$dir"
+  done
+}
+
 # **Where the archive of that library is** — the static one, if the platform
 # has it. The product is one file to deploy ⇒ ⇒ ⇒ so the libraries it needs
 # have to be the static ones ⇒ ⇒ ⇒ but not every platform has them.
@@ -164,14 +175,14 @@ static_archive_path() {
   case "$lib" in
     ssl | crypto)
       dirs=("$OPENSSL_ROOT/lib")
-      [[ "$OPENSSL_ROOT" == "/usr" ]] && dirs+=(/usr/lib /usr/lib64 /usr/lib/*-linux-gnu)
+      [[ "$OPENSSL_ROOT" == "/usr" ]] && dirs+=($(library_dirs))
       ;;
     curl)
       dirs=("$CURL_ROOT/lib")
-      [[ "$CURL_ROOT" == "/usr" ]] && dirs+=(/usr/lib /usr/lib64 /usr/lib/*-linux-gnu)
+      [[ "$CURL_ROOT" == "/usr" ]] && dirs+=($(library_dirs))
       ;;
     *)
-      dirs=(/usr/lib /usr/lib64 /usr/local/lib /usr/lib/*-linux-gnu)
+      dirs=($(library_dirs))
       ;;
   esac
   local dir
@@ -193,7 +204,9 @@ write_package() {
   fi
 
   echo "$version" > "$pkg/version.txt"
-  printf '%s\n' "${features[@]}" > "$pkg/features.txt"
+  if [[ ${#features[@]} -gt 0 ]]; then
+    printf '%s\n' "${features[@]}" > "$pkg/features.txt"
+  fi
 
   # **What to link** — one line per library: the name, and `:static` when the
   # archive that travels with the package is the one to use.
@@ -205,7 +218,9 @@ write_package() {
   # one is inside the package, so it is a relative path), and the platform's.
   {
     echo "deps"
-    printf '%s\n' "${link_search[@]}"
+    if [[ ${#link_search[@]} -gt 0 ]]; then
+      printf '%s\n' "${link_search[@]}"
+    fi
   } > "$pkg/link-search.txt"
 
   mkdir -p "$out"
@@ -253,6 +268,7 @@ EOF
   echo "configuring"
   cmake -S "$src" -B "$build" \
     -DCMAKE_BUILD_TYPE=Release \
+    -DDUCKDB_EXPLICIT_VERSION="$version" \
     -DBUILD_UNITTESTS=OFF \
     -DBUILD_SHELL=OFF \
     -DBUILD_BENCHMARKS=OFF \
@@ -415,8 +431,18 @@ collect_deps() {
   mkdir -p "$deps"
 
   local lib archive dir seen=""
-  for lib in $(echo "$flags" | tr ' ' '\n' | sed -n 's|^-l||p'); do
-    # **The C++ runtime** — it is not ours: the product links it itself.
+  # **The names** — the flags say them as `-lfoo` or as the path of the
+  # archive itself.
+  local names
+  names="$(echo "$flags" | tr ' ' '\n' | awk '
+    /^-l/ { print substr($0, 3); next }
+    /\/lib.*\.(a|so|dylib)$/ {
+      name = $0
+      sub(/^.*\/lib/, "", name)
+      sub(/\.(a|so|dylib)$/, "", name)
+      print name
+    }')"
+  for lib in $names; do    # **The C++ runtime** — it is not ours: the product links it itself.
     case "$lib" in
       stdc++ | c++ | gcc_s | m) continue ;;
     esac
@@ -437,8 +463,7 @@ collect_deps() {
     else
       link_lines+=("$lib")
       # **Where it is** — the product's link has to find it.
-      for dir in "$OPENSSL_ROOT/lib" "$CURL_ROOT/lib" /usr/lib /usr/lib64 \
-        /usr/local/lib /usr/lib/*-linux-gnu; do
+      for dir in $(library_dirs); do
         if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" || -f "$dir/lib${lib}.a" ]]; then
           link_search+=("$dir")
           break
@@ -447,6 +472,14 @@ collect_deps() {
       echo "  $lib — the platform's own"
     fi
   done
+
+  # **The frameworks** — on macOS the extension reads the system's
+  # certificates, and the static libcurl reads the system's proxy settings.
+  # Neither asks for them by name: they are what the archives need.
+  if [[ "$target" == *apple* ]]; then
+    link_lines+=("framework:CoreFoundation" "framework:Security" "framework:SystemConfiguration")
+    echo "  the frameworks: CoreFoundation, Security, SystemConfiguration"
+  fi
 }
 
 cd "$repo"
