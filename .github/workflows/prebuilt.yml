@@ -26,6 +26,9 @@ on:
       targets:
         description: 'The targets to build, comma-separated (empty means all of them)'
         default: ''
+      mode:
+        description: "cc (the amalgamation) or cmake (DuckDB's own build, with httpfs)"
+        default: 'cc'
 
 permissions:
   contents: write
@@ -85,11 +88,22 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
 
+      # **The TLS libraries** — httpfs needs OpenSSL and libcurl, and the
+      # product is one file to deploy ⇒ ⇒ ⇒ so they have to be the static
+      # ones ⇒ ⇒ ⇒ the packages ship both.
+      - name: OpenSSL and libcurl, statically
+        if: runner.os == 'Linux' && inputs.mode == 'cmake'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev libcurl4-openssl-dev
+
       # **bash** — the default shell on a Windows runner is PowerShell, and
       # the script is a shell script.
       - name: Compile DuckDB and package it
         shell: bash
-        run: ./scripts/harvest-duckdb.sh out
+        env:
+          DUCKDB_BUILD_MODE: ${{ inputs.mode || 'cc' }}
+        run: ./scripts/harvest-duckdb.sh out "$DUCKDB_BUILD_MODE"
 
       - name: The package is the asset
         uses: actions/upload-artifact@v4

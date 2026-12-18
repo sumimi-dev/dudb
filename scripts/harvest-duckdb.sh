@@ -2,18 +2,25 @@
 # **The prebuilt DuckDB** — compile it once, publish it, and let everybody
 # else link it.
 #
-#   scripts/harvest-duckdb.sh <out-dir>
+#   scripts/harvest-duckdb.sh <out-dir> [cc|cmake]
 #
 # Compiling DuckDB's amalgamation is 91% to 95% of a product build (measured:
 # 11.5 to 20.8 minutes per target in sumimi's release CI, 2m24s on a
 # 16-core Mac). This script compiles it **once per target** and packages it,
 # so that a product can link it instead of compiling it again.
 #
+# **Two ways to build it:**
+#
+#   `cc`     the amalgamation the `duckdb` crate compiles — dudb's own build
+#            does it (the same crate, the same features: `parquet` and `json`
+#            are in there, and `core_functions` always is)
+#   `cmake`  DuckDB's own build — **the only way to have httpfs inside**: the
+#            extension is not in the source tree (it lives in its own
+#            repository), and the amalgamation has no room for it
+#
 # What it does:
 #
-#   1. **compiles DuckDB** — dudb's own build does it (the same crate, the
-#      same features: `parquet` and `json` are in there, and `core_functions`
-#      always is)
+#   1. **compiles DuckDB**
 #   2. **takes the library out** of the build directory
 #   3. **merges the registration archive into it** — the one that registers the
 #      statically linked extensions. The linker pulls a member out of an
@@ -32,6 +39,112 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${1:?the directory the package goes into}"
+
+# **The way** — `cc` is the amalgamation, `cmake` is DuckDB's own build.
+mode="${2:-cc}"
+
+# The header of a DuckDB build, the version it was compiled from, and what is
+# inside it.
+version=""
+target=""
+final_name=""
+MSVC=""
+OPENSSL_ROOT="${OPENSSL_ROOT:-/usr}"
+CURL_ROOT="${CURL_ROOT:-/usr}"
+work=""
+
+# **One archive** — the library and the registration of the statically linked
+# extensions go into one file (see the note at the top).
+stage_library() {
+  local main="$1"
+  shift
+  if [[ "$target" == *windows* ]]; then
+    # **MSVC's librarian** — it takes the libraries and writes one out.
+    "$MSVC/lib.exe" /NOLOGO /OUT:"$work/$final_name" "$main" "$@"
+    return
+  fi
+  cp "$main" "$work/$final_name"
+  local extra
+  for extra in "$@"; do
+    mkdir -p "$work/extract"
+    (
+      cd "$work/extract"
+      ar -x "$extra"
+      ar -r "../$final_name" ./*.o
+    )
+    rm -rf "$work/extract"
+  done
+}
+
+# **The package** — the library, the header, the version, and what is inside.
+write_package() {
+  local header
+  header="$(find "$repo/target/duckdb-sources" -name duckdb.h -print0 2>/dev/null \
+    | xargs -0 ls -t 2>/dev/null | head -1 || true)"
+  if [[ -n "$header" ]]; then
+    cp "$header" "$work/duckdb.h"
+  fi
+
+  echo "$version" > "$work/version.txt"
+  # **What is inside** — the extensions that were compiled in. The product
+  # reads this to know what it can do without downloading anything.
+  {
+    echo "core_functions"
+    echo "parquet"
+    echo "json"
+    if [[ "$mode" == "cmake" ]]; then
+      echo "httpfs"
+    fi
+  } > "$work/features.txt"
+
+  mkdir -p "$out"
+  package="$out/duckdb-$version-$target.tar.xz"
+  tar cJf "$package" -C "$work" .
+  echo "packaged $package:"
+  ls -la "$work" | sed 's/^/  /'
+}
+
+# **DuckDB's own build** — the one that can have httpfs inside.
+#
+# The source is the release tarball: the amalgamation the `duckdb` crate uses
+# does not carry the extensions that live in their own repositories, and
+# httpfs is one of them.
+#
+# **The extension is asked for in the local config** — that file is what
+# DuckDB's build reads for the extensions to fetch and to link statically.
+build_with_cmake() {
+  local src="$work/duckdb-src"
+
+  echo "fetching the DuckDB $version source"
+  curl -fsSL --retry 3 --connect-timeout 30 --max-time 900 \
+    -o "$work/duckdb.tar.gz" \
+    "https://github.com/duckdb/duckdb/archive/refs/tags/v$version.tar.gz"
+  tar xzf "$work/duckdb.tar.gz" -C "$work"
+  mv "$work/duckdb-$version" "$src"
+
+  cat > "$src/extension/extension_config_local.cmake" <<'EOF'
+# **httpfs** — the extension that reads https and s3. It is not in the
+# tree; it lives in its own repository, and this file is what asks for it.
+duckdb_extension_load(httpfs)
+duckdb_extension_statically_link(httpfs)
+EOF
+
+  echo "configuring"
+  cmake -S "$src" -B "$work/cmake" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_UNITTESTS=OFF \
+    -DBUILD_SHELL=OFF \
+    -DBUILD_BENCHMARKS=OFF \
+    -DENABLE_SANITIZER=OFF \
+    -DEXTENSION_STATIC_BUILD=1 \
+    -DOPENSSL_USE_STATIC_LIBS=ON \
+    -DCURL_STATIC_LIBS=ON \
+    -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT" \
+    -DCURL_ROOT_DIR="$CURL_ROOT"
+  echo "building — this is the slow part"
+  cmake --build "$work/cmake" -j"$(nproc 2>/dev/null || echo 4)" --target duckdb_static
+}
 
 cd "$repo"
 
@@ -53,20 +166,28 @@ PY
 # are built with (libc++ on macOS, libstdc++ on Linux, MSVC on Windows).
 target="$(rustc -vV | awk '/^host:/{print $2}')"
 
+# **The platform's names.** The `cc` crate writes `libduckdb.a` on unix and
+# `duckdb.lib` on MSVC, and the linker looks for `libduckdb_static.a` and
+# `duckdb_static.lib` respectively.
+if [[ "$target" == *windows* ]]; then
+  library_name="duckdb.lib"
+  registration_name="duckdb_static_extension_autoregister.lib"
+  final_name="duckdb_static.lib"
+else
+  library_name="libduckdb.a"
+  registration_name="libduckdb_static_extension_autoregister.a"
+  final_name="libduckdb_static.a"
+fi
+
 # **The real tools on Windows.** Git Bash has a `link` of its own — a
 # coreutils program — and it is on the PATH first, so the build would call
-# that one instead of the Microsoft's. The Microsoft directory is the one
-# that has both `link.exe` and `lib.exe`.
-MSVC=""
+# that one instead of the Microsoft's. Visual Studio knows where its tools
+# are, and it says so.
 if [[ "$target" == *windows* ]]; then
-  # **Where the tools are** — Visual Studio knows, and it is the same answer
-  # the developer command prompt gives.
   vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
   if [[ -x "$vswhere" ]]; then
     MSVC="$("$vswhere" -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64' 2>/dev/null | head -1)"
   fi
-  # **Or where the PATH says** — the directory that has both `link.exe` and
-  # `lib.exe` is the Microsoft one (Git Bash has a `link` of its own).
   if [[ -z "$MSVC" ]]; then
     for dir in $(echo "$PATH" | tr ':' '\n'); do
       if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
@@ -84,21 +205,29 @@ if [[ "$target" == *windows* ]]; then
   export "CARGO_TARGET_${triple}_LINKER=$MSVC/link.exe"
 fi
 
-echo "compiling DuckDB $version for $target — this is the slow part"
-cargo build --release --lib
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
-# **The platform's names.** The `cc` crate writes `libduckdb.a` on unix and
-# `duckdb.lib` on MSVC, and the linker looks for `libduckdb_static.a` and
-# `duckdb_static.lib` respectively.
-if [[ "$target" == *windows* ]]; then
-  library_name="duckdb.lib"
-  registration_name="duckdb_static_extension_autoregister.lib"
-  final_name="duckdb_static.lib"
-else
-  library_name="libduckdb.a"
-  registration_name="libduckdb_static_extension_autoregister.a"
-  final_name="libduckdb_static.a"
+echo "compiling DuckDB $version for $target — this is the slow part"
+
+if [[ "$mode" == "cmake" ]]; then
+  build_with_cmake
+  # **The cmake build's own output** — the library, and the loader that
+  # registers the statically linked extensions (httpfs among them).
+  lib="$(find "$work/cmake" -name "$final_name" -type f -print0 \
+    | xargs -0 -r ls -t 2>/dev/null | head -1)"
+  loader="$(find "$work/cmake" -name "*static_extension_loader*.a" -type f -print0 \
+    | xargs -0 -r ls -t 2>/dev/null | head -1)"
+  if [[ -z "$lib" ]]; then
+    echo "the cmake build did not make the library" >&2
+    exit 1
+  fi
+  stage_library "$lib" ${loader:+"$loader"}
+  write_package
+  exit 0
 fi
+
+cargo build --release --lib
 
 # **The library** — the newest one the build made. The loop is not a pipe on
 # purpose: `xargs` runs its command once with nothing to do, and then the
@@ -129,40 +258,5 @@ if [[ -z "$lib" ]]; then
 fi
 outdir="$(dirname "$lib")"
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-
-if [[ "$target" == *windows* ]]; then
-  # **MSVC's librarian** — it takes the libraries and writes one out.
-  "$MSVC/lib.exe" /NOLOGO /OUT:"$work/$final_name" "$lib" "$outdir/$registration_name"
-else
-  cp "$lib" "$work/$final_name"
-  mkdir -p "$work/extract"
-  (
-    cd "$work/extract"
-    ar -x "$outdir/$registration_name"
-    ar -r "../$final_name" ./*.o
-  )
-  rm -rf "$work/extract"
-fi
-
-header="$(find "$repo/target/duckdb-sources" -name duckdb.h -print0 2>/dev/null \
-  | xargs -0 ls -t 2>/dev/null | head -1 || true)"
-if [[ -n "$header" ]]; then
-  cp "$header" "$work/duckdb.h"
-fi
-
-echo "$version" > "$work/version.txt"
-# **What is inside** — the extensions that were compiled in. The product reads
-# this to know whether it can read parquet without downloading anything.
-cat > "$work/features.txt" <<'EOF'
-core_functions
-parquet
-json
-EOF
-
-mkdir -p "$out"
-package="$out/duckdb-$version-$target.tar.xz"
-tar cJf "$package" -C "$work" .
-echo "packaged $package:"
-ls -la "$work" | sed 's/^/  /'
+stage_library "$lib" "$outdir/$registration_name"
+write_package
