@@ -59,12 +59,22 @@ target="$(rustc -vV | awk '/^host:/{print $2}')"
 # that has both `link.exe` and `lib.exe`.
 MSVC=""
 if [[ "$target" == *windows* ]]; then
-  for dir in $(echo "$PATH" | tr ':' '\n'); do
-    if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
-      MSVC="$dir"
-      break
-    fi
-  done
+  # **Where the tools are** — Visual Studio knows, and it is the same answer
+  # the developer command prompt gives.
+  vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+  if [[ -x "$vswhere" ]]; then
+    MSVC="$("$vswhere" -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64' 2>/dev/null | head -1)"
+  fi
+  # **Or where the PATH says** — the directory that has both `link.exe` and
+  # `lib.exe` is the Microsoft one (Git Bash has a `link` of its own).
+  if [[ -z "$MSVC" ]]; then
+    for dir in $(echo "$PATH" | tr ':' '\n'); do
+      if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
+        MSVC="$dir"
+        break
+      fi
+    done
+  fi
   if [[ -z "$MSVC" ]]; then
     echo "the MSVC tools are not on the PATH — the Windows image has them in the developer command prompt" >&2
     exit 1
