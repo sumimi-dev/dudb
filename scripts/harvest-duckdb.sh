@@ -426,6 +426,18 @@ cmake_archive_for() {
   echo "$archive"
 }
 
+# **Where to look** — the same directory twice is noise on the link line.
+add_search_dir() {
+  local dir="$1"
+  local known
+  if [[ ${#link_search[@]} -gt 0 ]]; then
+    for known in "${link_search[@]}"; do
+      [[ "$known" == "$dir" ]] && return 0
+    done
+  fi
+  link_search+=("$dir")
+}
+
 # **Which libraries travel with the package** — the default, per platform.
 #
 # **On macOS** the whole closure travels: the shared ones are Homebrew's,
@@ -532,7 +544,7 @@ collect_deps() {
       for dir in $(library_dirs); do
         if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" ]]; then
           link_lines+=("$lib")
-          link_search+=("$dir")
+          add_search_dir "$dir"
           found="$lib"
           echo "  $lib — the platform's own"
           break
@@ -740,7 +752,7 @@ EOF
         *" $name "*) continue ;;
       esac
       link_lines+=("$name")
-      link_search+=("$(dirname "$lib")")
+      add_search_dir "$(dirname "$lib")"
       added=$((added + 1))
       echo "  $name — the platform's own"
     done
