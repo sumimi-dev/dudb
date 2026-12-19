@@ -28,7 +28,11 @@ esac
 
 # The linker has to find the frameworks and the Objective-C runtime in our
 # stubs (`-F` for the frameworks, `-L` and `-lobjc` for the runtime).
-export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-F$STUBS -C link-arg=-L$STUBS -C link-arg=-lobjc"
+#
+# **The build machine's paths are not in the binary** — the panic locations
+# carry the source path, and that path is the build machine's home
+# directory.
+export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-F$STUBS -C link-arg=-L$STUBS -C link-arg=-lobjc --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo --remap-path-prefix=$ROOT=/src"
 
 # The linker wrapper: zig's driver splits a `-Wl,` list on commas, and rustc
 # hands it `-Wl,-force_load <archive>` and `-Wl,-dead_strip`.

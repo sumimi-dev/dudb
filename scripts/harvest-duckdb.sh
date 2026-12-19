@@ -732,7 +732,10 @@ link_trial_msvc() {
     [[ -d "$dir" ]] || continue
     path_args+=("/LIBPATH:$(win_path "$dir")")
   done
-  MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo "/I$(win_path "$pkg")" \
+  # **/MD** — the dynamic C runtime, which is what the archive was built
+  # against (the C++ compiler picks it by default; a program that links it
+  # by hand has to say so).
+  MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$(win_path "$pkg")" \
     "$(win_path "$source")" "/Fe:$(win_path "$program")" \
     /link "${path_args[@]}" "${libs[@]}" 2> "$work/link.log"
 }
