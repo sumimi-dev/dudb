@@ -1212,18 +1212,23 @@ fi
 # **No debug information** — `-g0` says it plainly. zig's clang emits it by
 # default, and the archive of the amalgamation then is 1.9 GB (the package
 # was 237 MB); without it the archive is the same size as gcc's (168 MB).
+#
+# **The build machine's paths are not in the archive** — the compiler writes
+# the source path into the assert messages, and the path is the build
+# machine's home directory. `-ffile-prefix-map` says where the paths go
+# instead, and the archive carries the ones we chose.
 case "$target" in
   *windows*)
     # **MSVC's own way** — `/Gy` puts every function in its own section
     # (the same thing `-ffunction-sections` does for GCC), and its linker
     # prunes by default (`/OPT:REF`). MSVC emits no debug information
     # unless it is asked to, so there is nothing to turn off here.
-    export CFLAGS="${CFLAGS:-} /Gy"
-    export CXXFLAGS="${CXXFLAGS:-} /Gy"
+    export CFLAGS="${CFLAGS:-} /Gy /pathmap:$(win_path "$repo")=."
+    export CXXFLAGS="${CXXFLAGS:-} /Gy /pathmap:$(win_path "$repo")=."
     ;;
   *)
-    export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0"
-    export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections -g0"
+    export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0 -ffile-prefix-map=$repo=."
+    export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections -g0 -ffile-prefix-map=$repo=."
     ;;
 esac
 

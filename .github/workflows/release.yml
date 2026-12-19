@@ -133,6 +133,14 @@ jobs:
 
       - name: Build
         shell: bash
+        env:
+          # **The build machine's paths are not in the binary** — the panic
+          # locations carry the source path, and that path is the build
+          # machine's home directory. `-C remap-path-prefix` says where they
+          # go instead.
+          RUSTFLAGS: >-
+            -C remap-path-prefix=$CARGO_HOME/registry=/cargo
+            -C remap-path-prefix=$GITHUB_WORKSPACE=/src
         run: |
           set -euo pipefail
           if [ "${{ matrix.cross }}" = "true" ]; then
