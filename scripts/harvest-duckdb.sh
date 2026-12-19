@@ -105,6 +105,39 @@ win_path() {
   fi
 }
 
+# **The debug information** — nobody needs it in a release, and on Windows it
+# is most of the archive: the .lib of the amalgamation is a gigabyte with
+# MSVC's debug records in it.
+#
+# **The size is printed** — what the strip did is a number, not a promise.
+strip_library() {
+  local archive="$1"
+  local before after
+  before="$(wc -c < "$archive")"
+  case "$target" in
+    *windows*)
+      # **LLVM's strip** — MSVC's own tools do not strip an archive.
+      local tool=""
+      local dir
+      for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+        if [[ -x "$dir/llvm-strip.exe" ]]; then
+          tool="$dir/llvm-strip.exe"
+          break
+        fi
+      done
+      if [[ -z "$tool" ]]; then
+        echo "  there is no llvm-strip here — the archive keeps its debug information"
+        return 0
+      fi
+      "$tool" --strip-debug "$archive" || return 0
+      ;;
+    *apple*) strip -S "$archive" || return 0 ;;
+    *) strip --strip-debug "$archive" || return 0 ;;
+  esac
+  after="$(wc -c < "$archive")"
+  echo "  the debug information is gone: $before to $after bytes"
+}
+
 # **One archive** — the pieces are unpacked and put back under names that
 # cannot collide: `ar -r` replaces a member that is already in the archive,
 # and two archives can have a member with the same name.
@@ -966,6 +999,9 @@ if [[ "$mode" == "cmake" ]]; then
 
   merge_into_one "$pkg/$final_name" "${pieces[@]}"
 
+  # **The debug information** — it is not wanted in a release.
+  strip_library "$pkg/$final_name"
+
   # **How to link** — the loader first (the linker drops what nothing asks
   # for, and nothing asks for the registration), then the library, then what
   # the library needs after it.
@@ -1026,6 +1062,9 @@ header="$(find_newest "$repo/target/duckdb-sources" -name duckdb.h)"
 # (on Linux there is no `dead_strip` ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ so it matters there).
 cp "$lib" "$pkg/$final_name"
 cp "$outdir/$registration_name" "$pkg/$registration_name"
+
+# **The debug information** — it is not wanted in a release.
+strip_library "$pkg/$final_name"
 
 # **How to link** — the registration first (it is the whole archive), then
 # the library.

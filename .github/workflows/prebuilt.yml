@@ -91,6 +91,14 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
 
+      # **The LLVM tools** — `llvm-strip` is how the debug information comes
+      # out of the Windows archive: MSVC's own tools do not strip an archive,
+      # and the .lib of the amalgamation is a gigabyte with the debug records
+      # in it.
+      - name: The LLVM tools
+        if: runner.os == 'Windows'
+        run: rustup component add llvm-tools
+
       # **The TLS libraries** — httpfs needs OpenSSL and libcurl, and the
       # product is one file to deploy ⇒ ⇒ ⇒ so they have to be the static
       # ones ⇒ ⇒ ⇒ the packages ship both.
