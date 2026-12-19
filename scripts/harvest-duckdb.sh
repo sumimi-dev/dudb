@@ -693,11 +693,17 @@ outdir="$(dirname "$lib")"
 # **The header** — the one the build made.
 header="$(find_newest "$repo/target/duckdb-sources" -name duckdb.h)"
 
-merge_into_one "$pkg/$final_name" "$lib" "$outdir/$registration_name"
+# **The registration is an archive of its own** — the linker drops what
+# nothing asks for, and nothing asks for the registration ⇒ ⇒ ⇒ so it goes
+# in whole ⇒ ⇒ ⇒ and it is small ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ the library itself is linked
+# the ordinary way ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ what nothing references stays out ⇒ ⇒ ⇒
+# (on Linux there is no `dead_strip` ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ so it matters there).
+cp "$lib" "$pkg/$final_name"
+cp "$outdir/$registration_name" "$pkg/$registration_name"
 
-# **How to link** — the whole archive: the registration is inside it, and
-# nothing references it.
-link_lines=("duckdb_static:whole")
+# **How to link** — the registration first (it is the whole archive), then
+# the library.
+link_lines=("duckdb_static_extension_autoregister:whole" "duckdb_static:static")
 
 features=("core_functions" "parquet" "json")
 write_package "$header"
