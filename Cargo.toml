@@ -23,12 +23,17 @@ path = "src/main.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 # DuckDB 2.0 is statically linked (bundled) so `cargo install dudb` gives one
-# self-contained binary. `parquet` is a DuckDB extension that the amalgamation
-# build can link in without cmake — and it is the one that is needed: the cold
-# tier writes Parquet and the reports read it back.
+# self-contained binary. `parquet` and `json` are DuckDB extensions that the
+# amalgamation build can link in without cmake.
+#
+# **The json one is a capability, not a weight** — dudb is a distribution for
+# agents, and `read_json` is one of the things they reach for. The product
+# does not use it (the JSON functions it uses are in DuckDB's core), but
+# dudb's users do.
 duckdb = { version = "1", default-features = false, features = [
     "bundled",
     "parquet",
+    "json",
 ] }
 # Lua drives the data generator (pqt gen) and the query linter's rules.
 mlua = { version = "0.12", features = ["lua54", "vendored", "serde"] }
