@@ -170,14 +170,25 @@ jobs_count() {
 }
 
 # **Where the libraries are** — the roots' own directories, the platform's,
-# and Homebrew's. One line per directory.
+# Homebrew's, and the ones the TLS libraries were built with.
+#
+# **Homebrew's are keg-only** — the formulae that are not linked into the
+# prefix live in their own directory, and the ones the TLS libraries were
+# built with are the ones that have to be used.
+extra_dirs=()
+
 library_dirs() {
   local dir
   printf '%s\n' "$OPENSSL_ROOT/lib" "$CURL_ROOT/lib" \
     /usr/lib /usr/lib64 /usr/local/lib /opt/homebrew/lib
-  for dir in /usr/lib/*-linux-gnu; do
+  for dir in /usr/lib/*-linux-gnu /opt/homebrew/opt/*/lib; do
     printf '%s\n' "$dir"
   done
+  if [[ ${#extra_dirs[@]} -gt 0 ]]; then
+    for dir in "${extra_dirs[@]}"; do
+      printf '%s\n' "$dir"
+    done
+  fi
 }
 
 # **Where the archive of that library is** — the static one, if the platform
@@ -509,6 +520,10 @@ collect_deps() {
   for dir in $search; do
     if [[ -d "$dir" ]]; then
       link_search+=("$dir")
+      # **And they are where the libraries are** — Homebrew's are keg-only,
+      # so they are not in the prefix, and the ones the TLS libraries were
+      # built with are the ones that have to be used.
+      extra_dirs+=("$dir")
     fi
   done
   for lib in $names; do    # **The C++ runtime** — it is not ours: the product links it itself.
@@ -543,15 +558,22 @@ collect_deps() {
       found=""
       for dir in $(library_dirs); do
         if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" ]]; then
-          link_lines+=("$lib")
           add_search_dir "$dir"
           found="$lib"
-          echo "  $lib — the platform's own"
           break
         fi
       done
-      if [[ -z "$found" ]]; then
-        echo "  $lib — the platform has no shared library for it (it is not carried either)"
+      if [[ -n "$found" ]]; then
+        link_lines+=("$lib")
+        echo "  $lib — the platform's own"
+      else
+        # **It goes on the link line anyway** — the platform's own linker
+        # knows more than this script does: on macOS the SDK has libraries
+        # that are not on the disk (libiconv, libresolv), and the linker
+        # finds them. If it does not have it either, the trial link says
+        # so and the line is taken off again.
+        link_lines+=("$lib")
+        echo "  $lib — not here; the platform's linker may have it"
       fi
     fi
   done
@@ -712,6 +734,24 @@ EOF
     if trial_link; then
       echo "  the package links on its own"
       return 0
+    fi
+    # **A library the platform does not have** — the linker says so, and
+    # then the package must not say it either.
+    gone="$(grep -aoE "library '[^']+' not found for -l[^ ]+|cannot find -l[^ ]+" "$work/link.log" \
+      | sed -E 's/.*-l//' | sort -u || true)"
+    if [[ -n "$gone" ]]; then
+      for name in $gone; do
+        kept=()
+        if [[ ${#link_lines[@]} -gt 0 ]]; then
+          for line in "${link_lines[@]}"; do
+            [[ "$line" == "$name" || "$line" == "$name:static" ]] && continue
+            kept+=("$line")
+          done
+        fi
+        link_lines=("${kept[@]}")
+        echo "  $name — the platform does not have it; off the link line"
+      done
+      continue
     fi
     # **What the linker says is missing** — the two linkers say it in two
     # ways.
