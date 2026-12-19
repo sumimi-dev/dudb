@@ -52,16 +52,26 @@ jobs:
           runner_for = {
               "x86_64-unknown-linux-gnu": "ubuntu-latest",
               "aarch64-unknown-linux-gnu": "ubuntu-24.04-arm",
-              "aarch64-apple-darwin": "macos-latest",
-              "x86_64-apple-darwin": "macos-13",
+              # **The Apple targets are cross-built here, with zig** — the
+              # macOS runners are scarce (one waited thirteen hours for one)
+              # and zig carries the macOS headers and its own libc++.
+              "aarch64-apple-darwin": "ubuntu-latest",
+              "x86_64-apple-darwin": "ubuntu-latest",
               "x86_64-pc-windows-msvc": "windows-latest",
               "aarch64-pc-windows-msvc": "windows-11-arm",
+          }
+          cross_for = {
+              "aarch64-apple-darwin": True,
+              "x86_64-apple-darwin": True,
           }
           wanted = [t for t in sys.argv[1].split(",") if t] or list(runner_for)
           unknown = [t for t in wanted if t not in runner_for]
           if unknown:
               sys.exit(f"no runner for {unknown}")
-          include = [{"target": t, "os": runner_for[t]} for t in wanted]
+          include = [
+              {"target": t, "os": runner_for[t], "cross": cross_for.get(t, False)}
+              for t in wanted
+          ]
           print("matrix=" + json.dumps({"include": include}))
           PY
 
@@ -85,6 +95,35 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-targets: false
+
+      # **zig** — the cross build of the Apple targets: zig carries the
+      # macOS headers and its own libc++, and the wrappers in `scripts/`
+      # are what make the `cc` crate and the linker speak to it.
+      - name: zig
+        if: matrix.cross == true
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIG_VERSION=0.17.1
+          case "$(uname -m)" in
+            x86_64) ZIG_ARCH=x86_64 ;;
+            aarch64) ZIG_ARCH=aarch64 ;;
+            *) echo "no zig for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-linux-${ZIG_VERSION}.tar.xz"
+          tar xf zig.tar.xz
+          ZIG_DIR="$PWD/zig-${ZIG_ARCH}-linux-${ZIG_VERSION}"
+          echo "$ZIG_DIR" >> "$GITHUB_PATH"
+          "$ZIG_DIR/zig" version
+
+      - name: cargo-zigbuild
+        if: matrix.cross == true
+        run: cargo install cargo-zigbuild --locked
+
+      - name: The Apple Rust target
+        if: matrix.cross == true
+        run: rustup target add ${{ matrix.target }}
 
       # **The MSVC tools** — `lib.exe` is not on the PATH of a plain shell,
       # and the script merges two libraries with it.
@@ -138,14 +177,15 @@ jobs:
         env:
           DUCKDB_BUILD_MODE: ${{ inputs.mode || 'cc' }}
           DUDB_STATIC_LIBS: ${{ inputs.static_libs || '' }}
+          DUDB_TARGET: ${{ matrix.cross == true && matrix.target || '' }}
           # **clang, not gcc** — the same code with clang is 2.5 MB smaller
           # after compression (measured on Linux x86_64: 19,616,260 bytes
           # against 22,136,904). The ABI does not move: both use libstdc++,
           # and the extensions DuckDB loads at runtime are built with it too.
-          # On macOS the compiler is Apple's clang already; on Windows it has
-          # to be MSVC (that is the ABI the extensions are built with).
-          CC: ${{ runner.os == 'Windows' && 'cl.exe' || 'clang' }}
-          CXX: ${{ runner.os == 'Windows' && 'cl.exe' || 'clang++' }}
+          # On Windows it has to be MSVC (that is the ABI the extensions are
+          # built with), and the cross build brings its own compiler (zig).
+          CC: ${{ matrix.cross == true && '' || (runner.os == 'Windows' && 'cl.exe' || 'clang') }}
+          CXX: ${{ matrix.cross == true && '' || (runner.os == 'Windows' && 'cl.exe' || 'clang++') }}
         run: ./scripts/harvest-duckdb.sh out "$DUCKDB_BUILD_MODE"
 
       - name: The package is the asset

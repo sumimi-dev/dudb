@@ -866,7 +866,17 @@ PY
 # **The target** — the host, because the package is built on the machine that
 # will run it: the compiler has to match the platform the official extensions
 # are built with (libc++ on macOS, libstdc++ on Linux, MSVC on Windows).
-target="$(rustc -vV | awk '/^host:/{print $2}')"
+#
+# **Or the one that was asked for** — the Apple targets are cross-built here
+# with zig, because the macOS runners are scarce (one waited thirteen hours
+# for one).
+host="$(rustc -vV | awk '/^host:/{print $2}')"
+target="${DUDB_TARGET:-$host}"
+cross=0
+if [[ "$target" != "$host" ]]; then
+  cross=1
+fi
+echo "the target: $target (the host is $host)"
 
 # **The platform's names.** The `cc` crate writes `libduckdb.a` on unix and
 # `duckdb.lib` on MSVC, and the linker looks for `libduckdb_static.a` and
@@ -1055,18 +1065,58 @@ case "$target" in
     ;;
 esac
 
-cargo build --release --lib
+# **The build** — the library for the target.
+#
+# **The cross build** — the Apple targets are compiled here, on a Linux
+# machine, with zig: the macOS runners are scarce (one waited thirteen hours
+# for one) and zig carries the macOS headers and its own libc++.
+#
+# **The compilers and the linker** — the `cc` crate passes the target the way
+# Apple's clang wants it and zig does not parse that, so the wrappers drop
+# it; zig splits a `-Wl,` list on commas, so the linker wrapper rewrites it.
+# (The method: `edwinjhlee/ai` → skills/zig-rust-dev.)
+setup_cross() {
+  local dashed underscored triple
+  dashed="$(echo "$target" | tr '[:upper:]' '[:lower:]')"
+  underscored="$(echo "$dashed" | tr '-' '_')"
+  triple="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
+  export "CC_${dashed}=$repo/scripts/zig-macos-cc.py"
+  export "CC_${underscored}=$repo/scripts/zig-macos-cc.py"
+  export "CXX_${dashed}=$repo/scripts/zig-macos-cxx.py"
+  export "CXX_${underscored}=$repo/scripts/zig-macos-cxx.py"
+  export "CC_TARGET=$repo/scripts/zig-macos-cc.py"
+  export "CXX_TARGET=$repo/scripts/zig-macos-cxx.py"
+  export "CARGO_TARGET_${triple}_LINKER=$repo/scripts/zig-macos-linker.py"
+  export "ZIG_LINK_TARGET=$target"
+}
+
+build_library() {
+  if [[ "$cross" == "1" ]]; then
+    setup_cross
+    cargo zigbuild --release --lib --target "$target"
+  else
+    cargo build --release --lib
+  fi
+}
+
+build_library
+
+# **Where the build put it** — the cross build has its own directory.
+build_dir="$repo/target/release"
+if [[ "$cross" == "1" ]]; then
+  build_dir="$repo/target/$target/release"
+fi
 
 # **The library** — the newest one the build made.
-lib="$(find_newest "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name")"
+lib="$(find_newest "$build_dir/build" -path "*libduckdb-sys*/out/$library_name")"
 if [[ -z "$lib" ]]; then
   # **The cache is half a cache** — it can restore the fingerprint of a build
   # without the build itself, and then cargo says everything is ready and
   # nothing is. Building again with a clean slate is the way out.
   echo "the DuckDB library is not there — the build cache is incomplete; building again" >&2
   cargo clean -p libduckdb-sys
-  cargo build --release --lib
-  lib="$(find_newest "$repo/target/release/build" -path "*libduckdb-sys*/out/$library_name")"
+  build_library
+  lib="$(find_newest "$build_dir/build" -path "*libduckdb-sys*/out/$library_name")"
   if [[ -z "$lib" ]]; then
     echo "the DuckDB library is still not there — the build did not make one" >&2
     exit 1
@@ -1075,7 +1125,7 @@ fi
 outdir="$(dirname "$lib")"
 
 # **The header** — the one the build made.
-header="$(find_newest "$repo/target/duckdb-sources" -name duckdb.h)"
+header="$(find_newest "$build_dir/duckdb-sources" -name duckdb.h)"
 
 # **The registration is an archive of its own** — the linker drops what
 # nothing asks for, and nothing asks for the registration ⇒ ⇒ ⇒ so it goes
