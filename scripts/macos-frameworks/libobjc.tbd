@@ -1,0 +1,12 @@
+# A stub for libobjc, written by scripts/macos-frameworks/make-stubs.py.
+#
+# It lists the 1 symbols this product imports from the library, so that a
+# macOS binary can be linked on a machine that has no Apple SDK. The library
+# itself is on every Mac; this file only tells the linker what is in it.
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name:    '/usr/lib/libobjc.A.dylib'
+exports:
+  - targets:     [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:     [ _objc_msgSend ]

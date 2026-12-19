@@ -47,6 +47,66 @@ jobs:
           RUSTFLAGS: -C link-arg=-Wl,--gc-sections
         run: cargo test --all
 
+  # **The macOS binary, cross-built** — the release builds it that way (the
+  # macOS runners are scarce: one waited thirteen hours for one), so the CI
+  # has to build it that way too. A Linux box with zig does it.
+  cross:
+    name: the macOS binary (cross-built)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: zig
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIG_VERSION=0.17.1
+          case "$(uname -m)" in
+            x86_64) ZIG_ARCH=x86_64 ;;
+            aarch64) ZIG_ARCH=aarch64 ;;
+            *) echo "no zig for $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl -fsSL -o zig.tar.xz \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-${ZIG_ARCH}-linux-${ZIG_VERSION}.tar.xz"
+          tar xf zig.tar.xz
+          ZIG_DIR="$PWD/zig-${ZIG_ARCH}-linux-${ZIG_VERSION}"
+          echo "$ZIG_DIR" >> "$GITHUB_PATH"
+          "$ZIG_DIR/zig" version
+
+      - name: cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: The Apple Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: The build
+        run: ./scripts/macos-cross-build.sh ${{ matrix.target }}
+
+      # **It is a macOS binary** — and not one that carries the build
+      # machine's paths.
+      - name: What came out
+        shell: bash
+        run: |
+          set -euo pipefail
+          file "target/${{ matrix.target }}/release/dudb"
+          if strings "target/${{ matrix.target }}/release/dudb" | grep -qE '^/home/runner/'; then
+            echo "the binary carries the build machine's path"
+            exit 1
+          fi
+          ls -la "target/${{ matrix.target }}/release/dudb"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dudb-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/dudb
+
   # **The published package** — the one a product links. It has to be
   # checked where it runs: it links on its own (the package says what it
   # needs), it runs, the Parquet extension is inside it, and the extension
