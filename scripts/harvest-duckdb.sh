@@ -1033,6 +1033,17 @@ if [[ "$mode" == "cmake" ]]; then
   exit 0
 fi
 
+# **The functions in sections of their own** — DuckDB's amalgamation is one
+# .cpp, so the object file is one big `.text` and the linker can only keep
+# or drop the whole of it. Every function in a section of its own lets the
+# linker drop the ones nothing reaches, which is what macOS's linker does
+# anyway (`-dead_strip`, by symbol).
+#
+# **It is the link that has to be told** — `--gc-sections` — and the product
+# is the one that links this library.
+export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections"
+export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections"
+
 cargo build --release --lib
 
 # **The library** — the newest one the build made.
