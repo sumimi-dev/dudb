@@ -72,6 +72,21 @@ compiled_in=""
 # one to use.
 link_lines=()
 
+# **Which libraries travel with the package** — the product is one file to
+# deploy, so the TLS libraries are static and the rest are the platform's.
+#
+# **On macOS** the whole closure travels: the shared ones are Homebrew's,
+# and a customer does not have Homebrew.
+#
+# **On Linux** the closure is the platform's: every distribution has
+# libnghttp2, libidn2, libpsl, libbrotli, libzstd, zlib and libgssapi_krb5,
+# and carrying them makes the package much bigger for nothing.
+#
+# **The environment has the last word** — `DUDB_STATIC_LIBS` with the names
+# separated by spaces, or `all` for every name that has an archive.
+static_libs="${DUDB_STATIC_LIBS:-}"
+static_all=0
+
 # **Where to look for them** — the directories the product's link has to be
 # told about.
 link_search=()
@@ -411,6 +426,36 @@ cmake_archive_for() {
   echo "$archive"
 }
 
+# **Which libraries travel with the package** — the default, per platform.
+#
+# **On macOS** the whole closure travels: the shared ones are Homebrew's,
+# and a customer does not have Homebrew. The binary stays one file.
+#
+# **On Linux** the closure is the platform's: every distribution has
+# libnghttp2, libidn2, libpsl, libbrotli, libzstd, zlib and libgssapi_krb5,
+# and carrying them makes the package much bigger for nothing.
+resolve_static_libs() {
+  if [[ -n "$static_libs" ]]; then
+    if [[ "$static_libs" == "all" ]]; then
+      static_all=1
+      static_libs=""
+      echo "the libraries that travel: all of them (the environment says so)"
+    else
+      echo "the libraries that travel: $static_libs (the environment says so)"
+    fi
+    return
+  fi
+  case "$target" in
+    *apple*) static_all=1 ;;
+    *) static_libs="ssl crypto curl" ;;
+  esac
+  if [[ "$static_all" == "1" ]]; then
+    echo "the libraries that travel: all of them"
+  else
+    echo "the libraries that travel: $static_libs"
+  fi
+}
+
 # **The TLS libraries** — httpfs reads https through OpenSSL and libcurl, so
 # the product needs them. They are not part of the DuckDB archive: they are
 # linked after it, and the ones the platform has as archives travel with the
@@ -464,7 +509,14 @@ collect_deps() {
     esac
     seen="$seen $lib "
 
-    archive="$(static_archive_path "$lib" || true)"
+    archive=""
+    if [[ "$static_all" == "1" ]]; then
+      archive="$(static_archive_path "$lib" || true)"
+    else
+      case " $static_libs " in
+        *" $lib "*) archive="$(static_archive_path "$lib" || true)" ;;
+      esac
+    fi
     if [[ -n "$archive" ]]; then
       cp "$archive" "$deps/"
       # **Writable** — the archive of a package is often read-only, and the
@@ -473,17 +525,22 @@ collect_deps() {
       link_lines+=("${lib}:static")
       echo "  $lib — the archive travels with the package"
     else
-      # **The platform's own** — only if the platform has it: the product's
-      # link has to find it, and the trial link below says whether anything
-      # wants it at all.
+      # **The platform's own** — the shared one. The static one is the
+      # closure this route is trying not to carry, and the trial link
+      # below says whether anything wants it at all.
+      found=""
       for dir in $(library_dirs); do
-        if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" || -f "$dir/lib${lib}.a" ]]; then
+        if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" ]]; then
           link_lines+=("$lib")
           link_search+=("$dir")
+          found="$lib"
           echo "  $lib — the platform's own"
           break
         fi
       done
+      if [[ -z "$found" ]]; then
+        echo "  $lib — the platform has no shared library for it (it is not carried either)"
+      fi
     fi
   done
 
@@ -580,6 +637,41 @@ find_providers() {
   done
 }
 
+# **The symbols of a shared library** — the names without the version the
+# file carries them under (`foo@@GLIBC_2.2.5` is `foo` to the linker).
+#
+# **Two tools** — the GNU one and the one in Apple's tools.
+dynamic_symbols() {
+  local lib="$1"
+  local out=""
+  out="$(nm -D --defined-only "$lib" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')"
+  if [[ -z "$out" ]]; then
+    out="$(nm -gU "$lib" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')"
+  fi
+  printf '%s\n' "$out"
+}
+
+# **Who has what the linker wants, as a shared library** — the platform's
+# own. The closure of libcurl (Kerberos, ICU, nghttp2, idn2, psl, brotli,
+# zstd, zlib) is the platform's, and this is where it is found.
+#
+# **Only the ones the linker can ask for** — `libfoo.so`, not
+# `libfoo.so.3`: the `-lfoo` the product's link uses needs the first.
+find_shared_providers() {
+  local missing="$1"
+  local dir lib symbols
+  for dir in $(library_dirs); do
+    for lib in "$dir"/lib*.so "$dir"/lib*.dylib; do
+      [[ -f "$lib" ]] || continue
+      symbols="$(dynamic_symbols "$lib")"
+      [[ -z "$symbols" ]] && continue
+      if grep -qxF -f "$missing" <<< "$symbols" 2>/dev/null; then
+        echo "$lib"
+      fi
+    done
+  done
+}
+
 # **The package has to link on its own** — a machine that has nothing but
 # the package ⇒ ⇒ ⇒ so the harvest tries it ⇒ ⇒ ⇒ and what the linker says
 # is missing is looked for among the archives around ⇒ ⇒ ⇒.
@@ -616,10 +708,44 @@ EOF
         "$work/link.log" || true; } \
       | sed -E "s/^undefined reference to \`([^']+)'$/\1/; s/^\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from$/\1/" \
       | sort -u > "$missing"
+    # **Who wants it** — the linker says which file the reference came from,
+    # and that is what says whose closure it is.
+    { grep -a "referenced from" "$work/link.log" || true; } \
+      | sort -u > "$work/missing-context.txt"
+    if [[ -s "$work/missing-context.txt" ]]; then
+      echo "  what asks for it:"
+      head -5 "$work/missing-context.txt" | sed 's/^/    /'
+    fi
     if [[ ! -s "$missing" ]]; then
       echo "the package does not link, and the linker did not say what is missing:" >&2
       tail -40 "$work/link.log" >&2
       return 1
+    fi
+    # **The platform's own first** — the closure of libcurl (Kerberos,
+    # ICU, nghttp2, idn2, psl, brotli, zstd, zlib) is the platform's, and
+    # carrying it in the package is what this route is trying not to do.
+    shared="$(find_shared_providers "$missing")"
+    added=0
+    for lib in $shared; do
+      name="$(basename "$lib")"
+      name="${name#lib}"
+      name="${name%.so}"
+      name="${name%.dylib}"
+      # **Not one that travels** — it is in the package already, and the
+      # linker would find the same symbol twice.
+      if [[ "$static_all" == "1" ]]; then
+        continue
+      fi
+      case " $static_libs " in
+        *" $name "*) continue ;;
+      esac
+      link_lines+=("$name")
+      link_search+=("$(dirname "$lib")")
+      added=$((added + 1))
+      echo "  $name — the platform's own"
+    done
+    if [[ "$added" -gt 0 ]]; then
+      continue
     fi
     providers="$(find_providers "$missing")"
     if [[ -z "$providers" ]]; then
@@ -729,6 +855,9 @@ curl_static=OFF
 if [[ -f "$OPENSSL_ROOT/lib/libssl.a" ]]; then openssl_static=ON; fi
 if [[ -f "$CURL_ROOT/lib/libcurl.a" ]]; then curl_static=ON; fi
 echo "the TLS libraries: OpenSSL static=$openssl_static, libcurl static=$curl_static"
+
+# **Which libraries travel with the package** — it depends on the platform.
+resolve_static_libs
 
 # **Where pkg-config looks** — the TLS libraries' own directories come first:
 # the platform's own are for the platform.

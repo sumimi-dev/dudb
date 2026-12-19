@@ -29,6 +29,9 @@ on:
       mode:
         description: "cc (the amalgamation) or cmake (DuckDB's own build, with httpfs)"
         default: 'cc'
+      static_libs:
+        description: "the libraries that travel with the package (empty means the platform's own)"
+        default: ''
 
 permissions:
   contents: write
@@ -93,16 +96,18 @@ jobs:
       # ones ⇒ ⇒ ⇒ the packages ship both.
       #
       # **The ones libcurl needs** — its static archive is not alone: it
-      # wants zlib, nghttp2, idn2, psl, brotli and zstd, and those have to
-      # be there as archives too.
+      # wants zlib, nghttp2, idn2, psl, brotli and zstd. On Linux those are
+      # the platform's, so the *shared* ones are what the product's link
+      # asks for — and the development packages are what put them there.
       - name: OpenSSL and libcurl, statically
         if: runner.os == 'Linux' && inputs.mode == 'cmake'
         run: |
           sudo apt-get update
           sudo apt-get install -y libssl-dev libcurl4-openssl-dev \
-            zlib1g-dev libnghttp2-dev libidn2-dev libpsl-dev \
+            zlib1g-dev libnghttp2-dev libnghttp3-dev libidn2-dev libpsl-dev \
             libbrotli-dev libzstd-dev libkrb5-dev libldap2-dev \
-            libssh2-1-dev nettle-dev libgmp-dev
+            libssh2-1-dev nettle-dev libgmp-dev libicu-dev librtmp-dev \
+            libunistring-dev libcrypt-dev
 
       # **The TLS libraries** — httpfs needs OpenSSL and libcurl, and on
       # macOS Homebrew has them (with the static archives, which is what
@@ -117,6 +122,7 @@ jobs:
         shell: bash
         env:
           DUCKDB_BUILD_MODE: ${{ inputs.mode || 'cc' }}
+          DUDB_STATIC_LIBS: ${{ inputs.static_libs || '' }}
         run: ./scripts/harvest-duckdb.sh out "$DUCKDB_BUILD_MODE"
 
       - name: The package is the asset
