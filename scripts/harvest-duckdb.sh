@@ -782,6 +782,9 @@ if [[ "$mode" == "cmake" ]]; then
 
   collect_deps
 
+  # **The header** — the trial link needs it, and the package carries it.
+  cp "$work/duckdb-src/src/include/duckdb.h" "$pkg/duckdb.h"
+
   # **The package has to link on its own** — a machine that has nothing but
   # the package.
   link_trial
