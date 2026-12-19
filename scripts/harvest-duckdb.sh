@@ -513,15 +513,23 @@ add_dep() {
 # references it.
 trial_link() {
   local flags=() search=() line dir
-  for line in "${link_lines[@]}"; do
+  local lines=()
+  [[ ${#link_lines[@]} -gt 0 ]] && lines+=("${link_lines[@]}")
+  for line in "${lines[@]}"; do
     case "$line" in
-      framework:*) continue ;;
+      # **The frameworks** — what the archives need on macOS.
+      framework:*) flags+=("-framework" "${line#framework:}") ;;
       *:static) flags+=("-l${line%:static}") ;;
-      *:whole) flags+=("-l${line%:whole}") ;;
+      # **The whole ones** — they are force-loaded by their path below.
+      *:whole) continue ;;
       *) flags+=("-l$line") ;;
     esac
   done
-  for dir in "$pkg/deps" "${link_search[@]}" $(library_dirs); do
+  local dirs=("$pkg" "$pkg/deps")
+  [[ ${#link_search[@]} -gt 0 ]] && dirs+=("${link_search[@]}")
+  for dir in "${dirs[@]}" $(library_dirs); do
+    # **Only the ones that are there** — the linker warns about the others.
+    [[ -d "$dir" ]] || continue
     search+=("-L$dir")
   done
   # **The C++ runtime** — the DuckDB in there is C++.
@@ -550,8 +558,12 @@ find_providers() {
       if [[ -f "$deps/$(basename "$archive")" ]]; then
         continue
       fi
-      if nm --defined-only "$archive" 2>/dev/null | awk '{print $NF}' \
-        | grep -qxF -f "$missing" 2>/dev/null; then
+      # **The symbols** — into a variable, not a pipe: `grep -q` leaves the
+      # pipe early, and the one that wrote into it is killed by the signal
+      # ⇒ ⇒ ⇒ and the pipeline's status is then the signal's ⇒ ⇒ ⇒.
+      local symbols
+      symbols="$(nm --defined-only "$archive" 2>/dev/null | awk '{print $NF}')"
+      if grep -qxF -f "$missing" <<< "$symbols" 2>/dev/null; then
         echo "$archive"
       fi
     done
@@ -590,8 +602,8 @@ EOF
     # **What the linker says is missing** — the two linkers say it in two
     # ways.
     missing="$work/missing.txt"
-    grep -aoE "undefined reference to \`[^']+'|\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from" \
-      "$work/link.log" \
+    { grep -aoE "undefined reference to \`[^']+'|\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from" \
+        "$work/link.log" || true; } \
       | sed -E "s/^undefined reference to \`([^']+)'$/\1/; s/^\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from$/\1/" \
       | sort -u > "$missing"
     if [[ ! -s "$missing" ]]; then
