@@ -138,6 +138,14 @@ jobs:
         env:
           DUCKDB_BUILD_MODE: ${{ inputs.mode || 'cc' }}
           DUDB_STATIC_LIBS: ${{ inputs.static_libs || '' }}
+          # **clang, not gcc** — the same code with clang is 2.5 MB smaller
+          # after compression (measured on Linux x86_64: 19,616,260 bytes
+          # against 22,136,904). The ABI does not move: both use libstdc++,
+          # and the extensions DuckDB loads at runtime are built with it too.
+          # On macOS the compiler is Apple's clang already; on Windows it has
+          # to be MSVC (that is the ABI the extensions are built with).
+          CC: ${{ runner.os == 'Windows' && 'cl.exe' || 'clang' }}
+          CXX: ${{ runner.os == 'Windows' && 'cl.exe' || 'clang++' }}
         run: ./scripts/harvest-duckdb.sh out "$DUCKDB_BUILD_MODE"
 
       - name: The package is the asset
