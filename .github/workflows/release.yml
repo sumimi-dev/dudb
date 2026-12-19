@@ -139,8 +139,8 @@ jobs:
           # machine's home directory. `-C remap-path-prefix` says where they
           # go instead.
           RUSTFLAGS: >-
-            -C remap-path-prefix=$CARGO_HOME/registry=/cargo
-            -C remap-path-prefix=$GITHUB_WORKSPACE=/src
+            --remap-path-prefix=$CARGO_HOME/registry=/cargo
+            --remap-path-prefix=$GITHUB_WORKSPACE=/src
         run: |
           set -euo pipefail
           if [ "${{ matrix.cross }}" = "true" ]; then
