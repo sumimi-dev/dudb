@@ -1226,8 +1226,10 @@ case "$target" in
     # (the same thing `-ffunction-sections` does for GCC), and its linker
     # prunes by default (`/OPT:REF`). MSVC emits no debug information
     # unless it is asked to, so there is nothing to turn off here.
-    export CFLAGS="${CFLAGS:-} /Gy /pathmap:$(win_path "$repo")=."
-    export CXXFLAGS="${CXXFLAGS:-} /Gy /pathmap:$(win_path "$repo")=."
+    # **/std:c++17** — DuckDB uses `std::string_view`, and MSVC's default
+    # is C++14.
+    export CFLAGS="${CFLAGS:-} /Gy /std:c++17 /pathmap:$(win_path "$repo")=."
+    export CXXFLAGS="${CXXFLAGS:-} /Gy /std:c++17 /pathmap:$(win_path "$repo")=."
     ;;
   *)
     export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0 -ffile-prefix-map=$repo=."
@@ -1262,8 +1264,9 @@ setup_cross() {
     fi
   done
   if [[ -n "$ar" ]]; then
+    # **Only the underscored spelling** — bash cannot export a name with a
+    # dash in it, and the `cc` crate looks the underscored one up.
     export "AR_${underscored}=$ar"
-    export "AR_${dashed}=$ar"
   else
     echo "  there is no llvm-ar here — the archive will be in GNU's format"
   fi
