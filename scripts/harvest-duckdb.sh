@@ -76,6 +76,9 @@ link_lines=()
 # told about.
 link_search=()
 
+# **The archives that travel with the package** — the TLS libraries.
+deps=""
+
 # **A path the MSVC tools understand** — they are native programs, and the
 # paths Git Bash gives them (`/d/a/dudb/…`) they read as options ⇒ ⇒ ⇒ and
 # ignore them ⇒ ⇒ ⇒ so the path has to be turned into a Windows one first.
@@ -426,7 +429,7 @@ collect_deps() {
     flags="-lcurl -lssl -lcrypto"
   fi
 
-  local deps="$pkg/deps"
+  deps="$pkg/deps"
   rm -rf "$deps"
   mkdir -p "$deps"
 
@@ -470,50 +473,18 @@ collect_deps() {
       link_lines+=("${lib}:static")
       echo "  $lib — the archive travels with the package"
     else
-      link_lines+=("$lib")
-      # **Where it is** — the product's link has to find it.
+      # **The platform's own** — only if the platform has it: the product's
+      # link has to find it, and the trial link below says whether anything
+      # wants it at all.
       for dir in $(library_dirs); do
         if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" || -f "$dir/lib${lib}.a" ]]; then
+          link_lines+=("$lib")
           link_search+=("$dir")
+          echo "  $lib — the platform's own"
           break
         fi
       done
-      echo "  $lib — the platform's own"
     fi
-  done
-
-  # **The siblings** — an archive is not the whole of a library: brotli's
-  # decoder wants the common part, and the Kerberos one wants the krb5 one.
-  # Nothing says so ⇒ ⇒ ⇒ the archives whose names have a lot in common
-  # with it are the ones ⇒ ⇒ ⇒.
-  local sibling name other base common
-  for sibling in "$deps"/*.a; do
-    [[ -f "$sibling" ]] || continue
-    name="$(basename "$sibling" .a)"
-    base="${name#lib}"
-    for candidate in $(library_dirs); do
-      for other in "$candidate"/*.a; do
-        [[ -f "$other" ]] || continue
-        if [[ -f "$deps/$(basename "$other")" ]]; then
-          continue
-        fi
-        # **How much the names have in common** — four characters is a
-        # family (`brotli`, `nghttp`), one is not (`z` and `zstd`). A name
-        # inside another one is the same family (`krb5` in `gssapi_krb5`).
-        common="$(printf '%s' "${base}" "$(basename "$other" .a | sed 's/^lib//')" \
-          | awk '{ n = length($1) < length($2) ? length($1) : length($2); i = 0;
-                   while (i < n && substr($1, i + 1, 1) == substr($2, i + 1, 1)) i++;
-                   print i }')"
-        other_base="$(basename "$other" .a | sed 's/^lib//')"
-        if [[ "${common:-0}" -lt 4 && "$base" != *"$other_base"* && "$other_base" != *"$base"* ]]; then
-          continue
-        fi
-        cp "$other" "$deps/"
-        chmod u+w "$deps/$(basename "$other")"
-        link_lines+=("$(basename "$other" .a | sed 's/^lib//'):static")
-        echo "  $(basename "$other" .a | sed 's/^lib//') — the sibling of $base"
-      done
-    done
   done
 
   # **The frameworks** — on macOS the extension reads the system's
@@ -523,6 +494,125 @@ collect_deps() {
     link_lines+=("framework:CoreFoundation" "framework:Security" "framework:SystemConfiguration")
     echo "  the frameworks: CoreFoundation, Security, SystemConfiguration"
   fi
+}
+
+# **One more archive** — the one that has what the linker wants.
+add_dep() {
+  local archive="$1"
+  local name
+  name="$(basename "$archive" .a | sed 's/^lib//')"
+  cp "$archive" "$deps/"
+  chmod u+w "$deps/$(basename "$archive")"
+  link_lines+=("${name}:static")
+  echo "  $name — the linker wanted it"
+}
+
+# **The trial link** — the library, the loader, and what the package says.
+#
+# **The whole archives** — the registration is inside, and nothing
+# references it.
+trial_link() {
+  local flags=() search=() line dir
+  for line in "${link_lines[@]}"; do
+    case "$line" in
+      framework:*) continue ;;
+      *:static) flags+=("-l${line%:static}") ;;
+      *:whole) flags+=("-l${line%:whole}") ;;
+      *) flags+=("-l$line") ;;
+    esac
+  done
+  for dir in "$pkg/deps" "${link_search[@]}" $(library_dirs); do
+    search+=("-L$dir")
+  done
+  # **The C++ runtime** — the DuckDB in there is C++.
+  if [[ "$target" == *apple* ]]; then
+    cc "$work/probe.c" -I"$pkg" -o "$work/probe" \
+      "${search[@]}" \
+      "-Wl,-force_load,$pkg/$final_name" \
+      "-Wl,-force_load,$pkg/$loader_name" \
+      "${flags[@]}" -lc++ 2> "$work/link.log"
+  else
+    cc "$work/probe.c" -I"$pkg" -o "$work/probe" \
+      "${search[@]}" \
+      -Wl,--whole-archive "$pkg/$final_name" -Wl,--no-whole-archive \
+      -Wl,--whole-archive "$pkg/$loader_name" -Wl,--no-whole-archive \
+      "${flags[@]}" -lstdc++ 2> "$work/link.log"
+  fi
+}
+
+# **Who has what the linker wants** — the archives around, once.
+find_providers() {
+  local missing="$1"
+  local archive dir
+  for dir in $(library_dirs); do
+    for archive in "$dir"/*.a; do
+      [[ -f "$archive" ]] || continue
+      if [[ -f "$deps/$(basename "$archive")" ]]; then
+        continue
+      fi
+      if nm --defined-only "$archive" 2>/dev/null | awk '{print $NF}' \
+        | grep -qxF -f "$missing" 2>/dev/null; then
+        echo "$archive"
+      fi
+    done
+  done
+}
+
+# **The package has to link on its own** — a machine that has nothing but
+# the package ⇒ ⇒ ⇒ so the harvest tries it ⇒ ⇒ ⇒ and what the linker says
+# is missing is looked for among the archives around ⇒ ⇒ ⇒.
+#
+# **An archive is not the whole of a library** — brotli's decoder wants the
+# common part, and nothing says so ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ the linker says it ⇒ ⇒ ⇒.
+link_trial() {
+  local round missing providers archive
+  cat > "$work/probe.c" <<'EOF'
+#include "duckdb.h"
+
+int main(void) {
+	duckdb_database db;
+	duckdb_connection con;
+	duckdb_result result;
+	if (duckdb_open(0, &db)) return 1;
+	if (duckdb_connect(db, &con)) return 1;
+	if (duckdb_query(con, "SELECT 1", &result)) return 1;
+	duckdb_destroy_result(&result);
+	duckdb_disconnect(&con);
+	duckdb_close(&db);
+	return 0;
+}
+EOF
+  for round in 1 2 3 4 5; do
+    if trial_link; then
+      echo "  the package links on its own"
+      return 0
+    fi
+    # **What the linker says is missing** — the two linkers say it in two
+    # ways.
+    missing="$work/missing.txt"
+    grep -aoE "undefined reference to \`[^']+'|\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from" \
+      "$work/link.log" \
+      | sed -E "s/^undefined reference to \`([^']+)'$/\1/; s/^\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from$/\1/" \
+      | sort -u > "$missing"
+    if [[ ! -s "$missing" ]]; then
+      echo "the package does not link, and the linker did not say what is missing:" >&2
+      tail -40 "$work/link.log" >&2
+      return 1
+    fi
+    providers="$(find_providers "$missing")"
+    if [[ -z "$providers" ]]; then
+      echo "the package does not link, and no archive around has what it wants:" >&2
+      head -20 "$missing" >&2
+      tail -20 "$work/link.log" >&2
+      return 1
+    fi
+    for archive in $providers; do
+      add_dep "$archive"
+    done
+  done
+  echo "the package still does not link after five rounds" >&2
+  tail -40 "$work/link.log" >&2
+  return 1
 }
 
 cd "$repo"
@@ -679,6 +769,10 @@ if [[ "$mode" == "cmake" ]]; then
   link_lines=("duckdb_static_extension_loader:whole" "duckdb_static:static")
 
   collect_deps
+
+  # **The package has to link on its own** — a machine that has nothing but
+  # the package.
+  link_trial
 
   write_package "$work/duckdb-src/src/include/duckdb.h"
   exit 0
