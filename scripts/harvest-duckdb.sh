@@ -1247,6 +1247,23 @@ setup_cross() {
   dashed="$(echo "$target" | tr '[:upper:]' '[:lower:]')"
   underscored="$(echo "$dashed" | tr '-' '_')"
   triple="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
+  # **The archiver** — LLVM's, not GNU's. The archive of a cross build is
+  # in GNU's format, and Apple's linker reads that but not the member that
+  # holds the long names ("multiple SYMDEF member files"). LLVM writes the
+  # format Apple's linker wants.
+  local ar=""
+  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+    if [[ -x "$dir/llvm-ar" ]]; then
+      ar="$dir/llvm-ar"
+      break
+    fi
+  done
+  if [[ -n "$ar" ]]; then
+    export "AR_${underscored}=$ar"
+    export "AR_${dashed}=$ar"
+  else
+    echo "  there is no llvm-ar here — the archive will be in GNU's format"
+  fi
   export "CC_${underscored}=$repo/scripts/zig-macos-cc.py"
   export "CXX_${underscored}=$repo/scripts/zig-macos-cxx.py"
   export "CC_TARGET=$repo/scripts/zig-macos-cc.py"

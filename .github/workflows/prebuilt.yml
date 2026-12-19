@@ -125,6 +125,13 @@ jobs:
         if: matrix.cross == true
         run: rustup target add ${{ matrix.target }}
 
+      # **The LLVM tools** — `llvm-ar` writes the archive in the format
+      # Apple's linker reads (GNU's is not it: the long-name member is the
+      # one it refuses).
+      - name: The LLVM tools
+        if: matrix.cross == true
+        run: rustup component add llvm-tools
+
       # **The MSVC tools** — `lib.exe` is not on the PATH of a plain shell,
       # and the script merges two libraries with it.
       - uses: ilammy/msvc-dev-cmd@v1
