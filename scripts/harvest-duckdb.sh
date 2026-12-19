@@ -544,7 +544,7 @@ trial_link() {
       "${search[@]}" \
       -Wl,--whole-archive "$pkg/$final_name" -Wl,--no-whole-archive \
       -Wl,--whole-archive "$pkg/$loader_name" -Wl,--no-whole-archive \
-      "${flags[@]}" -lstdc++ 2> "$work/link.log"
+      "${flags[@]}" -lstdc++ -lm -lpthread -ldl 2> "$work/link.log"
   fi
 }
 
