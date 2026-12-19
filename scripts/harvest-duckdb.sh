@@ -1214,8 +1214,12 @@ fi
 # was 237 MB); without it the archive is the same size as gcc's (168 MB).
 case "$target" in
   *windows*)
-    export CFLAGS="${CFLAGS:-} /Gy /Zi- /Zi0"
-    export CXXFLAGS="${CXXFLAGS:-} /Gy /Zi- /Zi0"
+    # **MSVC's own way** — `/Gy` puts every function in its own section
+    # (the same thing `-ffunction-sections` does for GCC), and its linker
+    # prunes by default (`/OPT:REF`). MSVC emits no debug information
+    # unless it is asked to, so there is nothing to turn off here.
+    export CFLAGS="${CFLAGS:-} /Gy"
+    export CXXFLAGS="${CXXFLAGS:-} /Gy"
     ;;
   *)
     export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0"
