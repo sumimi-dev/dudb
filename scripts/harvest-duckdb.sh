@@ -636,6 +636,8 @@ add_dep() {
 # **The whole archives** — the registration is inside, and nothing
 # references it.
 trial_link() {
+  local source="${1:-$work/probe.c}"
+  local program="${2:-$work/probe}"
   local flags=() search=() line dir
   local lines=()
   [[ ${#link_lines[@]} -gt 0 ]] && lines+=("${link_lines[@]}")
@@ -668,18 +670,71 @@ trial_link() {
   done
   # **The C++ runtime** — the DuckDB in there is C++.
   if [[ "$target" == *apple* ]]; then
-    cc "$work/probe.c" -I"$pkg" -o "$work/probe" \
+    cc "$source" -I"$pkg" -o "$program" \
       "${search[@]}" \
       "-Wl,-force_load,$pkg/$final_name" \
       "-Wl,-force_load,$pkg/$loader_name" \
       "${flags[@]}" -lc++ 2> "$work/link.log"
   else
-    cc "$work/probe.c" -I"$pkg" -o "$work/probe" \
+    cc "$source" -I"$pkg" -o "$program" \
       "${search[@]}" \
       -Wl,--whole-archive "$pkg/$final_name" -Wl,--no-whole-archive \
       -Wl,--whole-archive "$pkg/$loader_name" -Wl,--no-whole-archive \
       "${flags[@]}" -lstdc++ -lm -lpthread -ldl 2> "$work/link.log"
   fi
+}
+
+# **What the package says it needs** — the link line and where to look. A
+# package that is published has to be able to say this by itself: the
+# product reads the same two files.
+read_link_txt() {
+  local dir="$1"
+  link_lines=()
+  link_search=()
+  local line
+  if [[ -f "$dir/link.txt" ]]; then
+    while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      link_lines+=("$line")
+    done < "$dir/link.txt"
+  fi
+  if [[ -f "$dir/link-search.txt" ]]; then
+    while IFS= read -r line; do
+      [[ -z "$line" ]] && continue
+      if [[ "$line" == /* ]]; then
+        link_search+=("$line")
+      else
+        link_search+=("$dir/$line")
+      fi
+    done < "$dir/link-search.txt"
+  fi
+}
+
+# **The same trial link, with MSVC** — the libraries are named with their
+# extension, and the whole archive is `/WHOLEARCHIVE:`.
+link_trial_msvc() {
+  local source="$1" program="$2"
+  local libs=() dirs=() line
+  for line in "${link_lines[@]}"; do
+    case "$line" in
+      *:whole) libs+=("/WHOLEARCHIVE:${line%:whole}.lib") ;;
+      *:static) libs+=("${line%:static}.lib") ;;
+      framework:*) ;;
+      *) libs+=("${line}.lib") ;;
+    esac
+  done
+  dirs+=("$pkg" "$pkg/deps")
+  if [[ ${#link_search[@]} -gt 0 ]]; then
+    dirs+=("${link_search[@]}")
+  fi
+  local path_args=()
+  for dir in "${dirs[@]}"; do
+    [[ -d "$dir" ]] || continue
+    path_args+=("/LIBPATH:$(win_path "$dir")")
+  done
+  MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo "/I$(win_path "$pkg")" \
+    "$(win_path "$source")" "/Fe:$(win_path "$program")" \
+    /link "${path_args[@]}" "${libs[@]}" 2> "$work/link.log"
 }
 
 # **Who has what the linker wants** — the archives around, once.
@@ -968,6 +1023,105 @@ pkg="$work/pkg"
 mkdir -p "$pkg"
 
 echo "compiling DuckDB $version for $target — this is the slow part"
+
+# **The published package, checked on this machine** — the one that was
+# published, taken from the release: it links on its own, it runs, the
+# Parquet extension is inside it, and the extension that is not inside it
+# can be downloaded.
+#
+#   scripts/harvest-duckdb.sh out verify <target>
+verify_package() {
+  local want="$1"
+  local url="https://github.com/sumimi-dev/dudb/releases/download/duckdb-$version/duckdb-$version-$want.tar.xz"
+  local file="$work/package.tar.xz"
+
+  echo "taking the package: $url"
+  curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 900 \
+    -o "$file" "$url"
+  rm -rf "$pkg"
+  mkdir -p "$pkg"
+  tar xJf "$file" -C "$pkg"
+  echo "the package is here:"
+  ls -la "$pkg"
+
+  # **What the package says it needs.**
+  read_link_txt "$pkg"
+
+  # **The program** — it writes a Parquet file, reads it back, and downloads
+  # the extension that is not inside.
+  cat > "$work/verify.c" <<'EOF'
+#include "duckdb.h"
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+    duckdb_database db;
+    duckdb_connection con;
+    duckdb_result result;
+    char statement[1024];
+    const char *path = argc > 1 ? argv[1] : "verify.parquet";
+
+    if (duckdb_open(0, &db)) { fprintf(stderr, "open failed\n"); return 1; }
+    if (duckdb_connect(db, &con)) { fprintf(stderr, "connect failed\n"); return 2; }
+
+    /* **The Parquet extension is inside** — write a file, read it back. */
+    snprintf(statement, sizeof statement,
+             "COPY (SELECT 42 AS answer) TO '%s' (FORMAT PARQUET)", path);
+    if (duckdb_query(con, statement, &result)) {
+        fprintf(stderr, "the parquet write failed: %s\n", duckdb_result_error(&result));
+        return 3;
+    }
+    duckdb_destroy_result(&result);
+
+    snprintf(statement, sizeof statement,
+             "SELECT answer FROM read_parquet('%s')", path);
+    if (duckdb_query(con, statement, &result)) {
+        fprintf(stderr, "the parquet read failed: %s\n", duckdb_result_error(&result));
+        return 4;
+    }
+    if (duckdb_value_int64(&result, 0, 0) != 42) {
+        fprintf(stderr, "the answer is not 42\n");
+        return 5;
+    }
+    duckdb_destroy_result(&result);
+
+    /* **The extension that is not inside** — it is downloaded when it is
+       needed, and that is the path a box without a network does not take. */
+    if (duckdb_query(con, "INSTALL httpfs", &result)) {
+        fprintf(stderr, "the httpfs install failed: %s\n", duckdb_result_error(&result));
+        return 6;
+    }
+    duckdb_destroy_result(&result);
+    if (duckdb_query(con, "LOAD httpfs", &result)) {
+        fprintf(stderr, "the httpfs load failed: %s\n", duckdb_result_error(&result));
+        return 7;
+    }
+    duckdb_destroy_result(&result);
+
+    printf("the package works\n");
+    duckdb_disconnect(&con);
+    duckdb_close(&db);
+    return 0;
+}
+EOF
+
+  echo "linking it on its own"
+  if [[ "$target" == *windows* ]]; then
+    link_trial_msvc "$work/verify.c" "$work/verify.exe"
+  else
+    link_trial "$work/verify.c" "$work/verify"
+  fi
+
+  echo "running it"
+  ( cd "$work" && ./verify "verify.parquet" )
+  echo "the package works"
+}
+
+if [[ "$mode" == "verify" ]]; then
+  target="${3:-$target}"
+  echo "the target: $target (the host is $host)"
+  verify_package "$target"
+  exit 0
+fi
 
 if [[ "$mode" == "cmake" ]]; then
   # **The name** — this one has httpfs inside, and the amalgamation does not.
