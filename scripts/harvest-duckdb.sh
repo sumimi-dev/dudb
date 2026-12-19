@@ -1041,8 +1041,19 @@ fi
 #
 # **It is the link that has to be told** — `--gc-sections` — and the product
 # is the one that links this library.
-export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections"
-export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections"
+#
+# **MSVC has its own way** — `/Gy` puts every function in its own section,
+# and its linker prunes by default (`/OPT:REF`).
+case "$target" in
+  *windows*)
+    export CFLAGS="${CFLAGS:-} /Gy"
+    export CXXFLAGS="${CXXFLAGS:-} /Gy"
+    ;;
+  *)
+    export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections"
+    export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections"
+    ;;
+esac
 
 cargo build --release --lib
 
