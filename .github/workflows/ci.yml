@@ -46,3 +46,35 @@ jobs:
           CXXFLAGS: -ffunction-sections -fdata-sections
           RUSTFLAGS: -C link-arg=-Wl,--gc-sections
         run: cargo test --all
+
+  # **The published package** — the one a product links. It has to be
+  # checked where it runs: it links on its own (the package says what it
+  # needs), it runs, the Parquet extension is inside it, and the extension
+  # that is not inside it can be downloaded.
+  package:
+    name: the package (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # **The MSVC tools** — the C compiler and the linker.
+      - name: The MSVC tools
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: The package
+        shell: bash
+        run: ./scripts/harvest-duckdb.sh out verify ${{ matrix.target }}
