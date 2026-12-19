@@ -929,14 +929,12 @@ if [[ "$mode" == "cmake" ]]; then
   link_trial
 
   # **The same passes** — the package says what the trial link did.
-  local deps_lines=()
-  local line
+  deps_lines=()
   for line in "${link_lines[@]}"; do
     case "$line" in
       *:static) deps_lines+=("$line") ;;
     esac
   done
-  local pass
   for pass in 1 2 3 4 5 6 7 8; do
     for line in "${deps_lines[@]}"; do
       link_lines+=("$line")
