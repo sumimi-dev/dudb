@@ -483,22 +483,35 @@ collect_deps() {
   done
 
   # **The siblings** — an archive is not the whole of a library: brotli's
-  # decoder wants the common part, and nothing says so. The archives with
-  # the same name in front of it are the ones.
-  local sibling name
+  # decoder wants the common part, and the Kerberos one wants the krb5 one.
+  # Nothing says so ⇒ ⇒ ⇒ the archives whose names have a lot in common
+  # with it are the ones ⇒ ⇒ ⇒.
+  local sibling name other base common
   for sibling in "$deps"/*.a; do
     [[ -f "$sibling" ]] || continue
     name="$(basename "$sibling" .a)"
+    base="${name#lib}"
     for candidate in $(library_dirs); do
-      for other in "$candidate"/${name}*.a; do
+      for other in "$candidate"/*.a; do
         [[ -f "$other" ]] || continue
         if [[ -f "$deps/$(basename "$other")" ]]; then
+          continue
+        fi
+        # **How much the names have in common** — four characters is a
+        # family (`brotli`, `nghttp`), one is not (`z` and `zstd`). A name
+        # inside another one is the same family (`krb5` in `gssapi_krb5`).
+        common="$(printf '%s' "${base}" "$(basename "$other" .a | sed 's/^lib//')" \
+          | awk '{ n = length($1) < length($2) ? length($1) : length($2); i = 0;
+                   while (i < n && substr($1, i + 1, 1) == substr($2, i + 1, 1)) i++;
+                   print i }')"
+        other_base="$(basename "$other" .a | sed 's/^lib//')"
+        if [[ "${common:-0}" -lt 4 && "$base" != *"$other_base"* && "$other_base" != *"$base"* ]]; then
           continue
         fi
         cp "$other" "$deps/"
         chmod u+w "$deps/$(basename "$other")"
         link_lines+=("$(basename "$other" .a | sed 's/^lib//'):static")
-        echo "  $(basename "$other" .a | sed 's/^lib//') — the sibling of ${name#lib}"
+        echo "  $(basename "$other" .a | sed 's/^lib//') — the sibling of $base"
       done
     done
   done
