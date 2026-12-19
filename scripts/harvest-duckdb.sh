@@ -1080,20 +1080,21 @@ setup_cross() {
   dashed="$(echo "$target" | tr '[:upper:]' '[:lower:]')"
   underscored="$(echo "$dashed" | tr '-' '_')"
   triple="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
-  export "CC_${dashed}=$repo/scripts/zig-macos-cc.py"
   export "CC_${underscored}=$repo/scripts/zig-macos-cc.py"
-  export "CXX_${dashed}=$repo/scripts/zig-macos-cxx.py"
   export "CXX_${underscored}=$repo/scripts/zig-macos-cxx.py"
   export "CC_TARGET=$repo/scripts/zig-macos-cc.py"
   export "CXX_TARGET=$repo/scripts/zig-macos-cxx.py"
   export "CARGO_TARGET_${triple}_LINKER=$repo/scripts/zig-macos-linker.py"
   export "ZIG_LINK_TARGET=$target"
+  # **The name with a dash in it** — bash cannot export that, so `env` carries
+  # it. (`cc` crate looks those up before `CC_TARGET`.)
+  cross_env="CC_${dashed}=$repo/scripts/zig-macos-cc.py CXX_${dashed}=$repo/scripts/zig-macos-cxx.py"
 }
 
 build_library() {
   if [[ "$cross" == "1" ]]; then
     setup_cross
-    cargo zigbuild --release --lib --target "$target"
+    env $cross_env cargo zigbuild --release --lib --target "$target"
   else
     cargo build --release --lib
   fi
