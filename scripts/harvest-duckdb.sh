@@ -1208,14 +1208,18 @@ fi
 #
 # **MSVC has its own way** — `/Gy` puts every function in its own section,
 # and its linker prunes by default (`/OPT:REF`).
+#
+# **No debug information** — `-g0` says it plainly. zig's clang emits it by
+# default, and the archive of the amalgamation then is 1.9 GB (the package
+# was 237 MB); without it the archive is the same size as gcc's (168 MB).
 case "$target" in
   *windows*)
-    export CFLAGS="${CFLAGS:-} /Gy"
-    export CXXFLAGS="${CXXFLAGS:-} /Gy"
+    export CFLAGS="${CFLAGS:-} /Gy /Zi- /Zi0"
+    export CXXFLAGS="${CXXFLAGS:-} /Gy /Zi- /Zi0"
     ;;
   *)
-    export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections"
-    export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections"
+    export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0"
+    export CXXFLAGS="${CXXFLAGS:-} -ffunction-sections -fdata-sections -g0"
     ;;
 esac
 
@@ -1279,8 +1283,14 @@ if [[ -z "$lib" ]]; then
 fi
 outdir="$(dirname "$lib")"
 
-# **The header** — the one the build made.
+# **The header** — the one the build made. It travels with the package: a
+# program that links the library needs it, and the package has to be able
+# to say what it needs by itself.
 header="$(find_newest "$build_dir/duckdb-sources" -name duckdb.h)"
+if [[ -n "$header" && -f "$header" ]]; then
+  cp "$header" "$pkg/duckdb.h"
+  echo "  the header travels with the package"
+fi
 
 # **The registration is an archive of its own** — the linker drops what
 # nothing asks for, and nothing asks for the registration ⇒ ⇒ ⇒ so it goes
