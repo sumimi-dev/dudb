@@ -525,6 +525,16 @@ trial_link() {
       *) flags+=("-l$line") ;;
     esac
   done
+  # **A few passes** — the linker pulls a member out of an archive only
+  # when something asks for it, and the archives ask each other (curl asks
+  # the Kerberos one, that one asks nettle, nettle asks gmp) ⇒ ⇒ ⇒ so one
+  # pass is not enough ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ the members are pulled once either way
+  # ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ so the passes cost nothing but the line length ⇒ ⇒ ⇒.
+  local pass
+  local base=("${flags[@]}")
+  for pass in 1 2 3 4 5 6 7 8; do
+    flags+=("${base[@]}")
+  done
   local dirs=("$pkg" "$pkg/deps")
   [[ ${#link_search[@]} -gt 0 ]] && dirs+=("${link_search[@]}")
   for dir in "${dirs[@]}" $(library_dirs); do
@@ -788,6 +798,21 @@ if [[ "$mode" == "cmake" ]]; then
   # **The package has to link on its own** — a machine that has nothing but
   # the package.
   link_trial
+
+  # **The same passes** — the package says what the trial link did.
+  local deps_lines=()
+  local line
+  for line in "${link_lines[@]}"; do
+    case "$line" in
+      *:static) deps_lines+=("$line") ;;
+    esac
+  done
+  local pass
+  for pass in 1 2 3 4 5 6 7 8; do
+    for line in "${deps_lines[@]}"; do
+      link_lines+=("$line")
+    done
+  done
 
   write_package "$work/duckdb-src/src/include/duckdb.h"
   exit 0
