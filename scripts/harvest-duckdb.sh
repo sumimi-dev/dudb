@@ -442,6 +442,15 @@ collect_deps() {
       sub(/\.(a|so|dylib)$/, "", name)
       print name
     }')"
+  # **Where they are** — the flags say, and that is where the build got
+  # them too: the same directories, the same version.
+  local search
+  search="$(echo "$flags" | tr ' ' '\n' | sed -n 's|^-L||p')"
+  for dir in $search; do
+    if [[ -d "$dir" ]]; then
+      link_search+=("$dir")
+    fi
+  done
   for lib in $names; do    # **The C++ runtime** — it is not ours: the product links it itself.
     case "$lib" in
       stdc++ | c++ | gcc_s | m) continue ;;

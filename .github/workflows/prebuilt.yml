@@ -103,6 +103,13 @@ jobs:
             zlib1g-dev libnghttp2-dev libidn2-dev libpsl-dev \
             libbrotli-dev libzstd-dev
 
+      # **The TLS libraries** — httpfs needs OpenSSL and libcurl, and on
+      # macOS Homebrew has them (with the static archives, which is what
+      # the product needs: one file to deploy).
+      - name: OpenSSL and libcurl
+        if: runner.os == 'macOS' && inputs.mode == 'cmake'
+        run: brew install openssl curl
+
       # **bash** — the default shell on a Windows runner is PowerShell, and
       # the script is a shell script.
       - name: Compile DuckDB and package it
