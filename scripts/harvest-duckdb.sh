@@ -1139,7 +1139,11 @@ EOF
   fi
 
   echo "running it"
-  ( cd "$work" && ./verify "verify.parquet" )
+  local program="./verify"
+  if [[ "$target" == *windows* ]]; then
+    program="./verify.exe"
+  fi
+  ( cd "$work" && "$program" "verify.parquet" )
   echo "the package works"
 }
 
