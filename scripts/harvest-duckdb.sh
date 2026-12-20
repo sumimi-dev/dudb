@@ -138,6 +138,46 @@ strip_library() {
   echo "  the debug information is gone: $before to $after bytes"
 }
 
+# **The archive in the format the platform's linker reads.**
+#
+# **On macOS that is the format Apple's `ar` writes**, and the one Linux's
+# `ar` does not: the member that holds the long names is read as if it were
+# an object file ("archive member '//' not a mach-o file"), and rustc
+# refuses the archive outright ("unknown cpu architecture" — it parses the
+# members to work out the dependencies).
+#
+# **LLVM's archiver writes it** (`--format=darwin`) ✓ — so the archive is
+# unpacked and packed again ✓.
+to_darwin_archive() {
+  local archive="$1"
+  local ar=""
+  local dir
+  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+    if [[ -x "$dir/llvm-ar" ]]; then
+      ar="$dir/llvm-ar"
+      break
+    fi
+  done
+  if [[ -z "$ar" ]]; then
+    echo "  there is no llvm-ar here — the archive stays in GNU's format"
+    return 0
+  fi
+  local staging="$work/darwin"
+  local before after
+  before="$(wc -c < "$archive")"
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  # **Unpack and pack again** — the members keep their names (the long ones
+  # among them) and the symbol table is written by the archiver.
+  ( cd "$staging" && ar x "$archive" ) 2>/dev/null || true
+  # **Only the objects go back in** — the old symbol table is a member like
+  # any other, and packing it again would leave the archive with two of
+  # them: the linker says "multiple SYMDEF member files found".
+  ( cd "$staging" && "$ar" --format=darwin rcs "$archive" ./*.o )
+  after="$(wc -c < "$archive")"
+  echo "  the archive is in Apple's format now: $before to $after bytes"
+}
+
 # **One archive** — the pieces are unpacked and put back under names that
 # cannot collide: `ar -r` replaces a member that is already in the archive,
 # and two archives can have a member with the same name.
@@ -1139,11 +1179,11 @@ EOF
   fi
 
   echo "running it"
-  local program="./verify"
+  local program="verify"
   if [[ "$target" == *windows* ]]; then
-    program="./verify.exe"
+    program="verify.exe"
   fi
-  ( cd "$work" && "$program" "verify.parquet" )
+  ( cd "$work" && "$work/$program" "verify.parquet" )
   echo "the package works"
 }
 
@@ -1196,6 +1236,11 @@ if [[ "$mode" == "cmake" ]]; then
 
   # **The debug information** — it is not wanted in a release.
   strip_library "$pkg/$final_name"
+
+  # **The format the platform's linker reads.**
+  if [[ "$target" == *apple* ]]; then
+    to_darwin_archive "$pkg/$final_name"
+  fi
 
   # **How to link** — the loader first (the linker drops what nothing asks
   # for, and nothing asks for the registration), then the library, then what
@@ -1380,6 +1425,12 @@ cp "$outdir/$registration_name" "$pkg/$registration_name"
 
 # **The debug information** — it is not wanted in a release.
 strip_library "$pkg/$final_name"
+
+# **The format the platform's linker reads.**
+if [[ "$target" == *apple* ]]; then
+  to_darwin_archive "$pkg/$final_name"
+  to_darwin_archive "$pkg/$registration_name"
+fi
 
 # **How to link** — the registration first (it is the whole archive), then
 # the library.
