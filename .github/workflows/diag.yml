@@ -14,9 +14,19 @@ jobs:
         shell: bash
         run: |
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/dudbdiag
-          mkdir -p "$work"
+          # take the trap off so the work dir survives
+          sed -i "s|^trap 'rm -rf \"\$work\"' EXIT$|true|" scripts/harvest-duckdb.sh
+          grep -n "^trap\|^true" scripts/harvest-duckdb.sh | head
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc || true
           echo "=== END script ==="
-          # the script's trap removed its own work dir; find it anyway
-          ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -5
+          work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
+          echo "WORK=$work"
+          ls -la "$work" | head -20
+          echo "=== dependents of verify.exe ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents "$work/verify.exe"
+          echo "=== run it ==="
+          "$work/verify.exe" v.parquet; echo "EXIT=$?"
+          echo "=== run via cmd ==="
+          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$(cygpath -w "$work/verify.exe") v.parquet"; echo "EXIT_CMD=$?"
+          echo "=== link.log ==="
+          cat "$work/link.log" 2>&1 | head -40
