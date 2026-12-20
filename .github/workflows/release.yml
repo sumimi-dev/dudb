@@ -18,6 +18,10 @@ on:
 
 permissions:
   contents: write
+  # **The crate goes to crates.io with the runner's identity** — the token
+  # is not in the repository's secrets any more, and crates.io's trusted
+  # publishing is what replaces it.
+  id-token: write
 
 env:
   CRATE_NAME: dudb
@@ -60,11 +64,17 @@ jobs:
             echo "already=false" >> $GITHUB_OUTPUT
           fi
 
+      # **No token** — an empty one is worse than none: cargo says "please
+      # provide a non-empty token" and stops. With none at all, the runner's
+      # identity is used (crates.io's trusted publishing).
+      #
+      # **It does not stop the release** — the crate and the binaries are two
+      # different things, and a crate that did not make it should not take
+      # the binaries with it.
       - name: Publish the crate
         if: steps.published.outputs.already != 'true'
+        continue-on-error: true
         run: cargo publish --locked
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   binaries:
     name: The binary for ${{ matrix.name }}
@@ -134,15 +144,23 @@ jobs:
       - name: Build
         shell: bash
         env:
+          # **Git Bash rewrites the arguments** — a path that looks like a
+          # POSIX one is turned into a Windows one, and the `/cargo` at the
+          # end of the remap became the Git installation's own path ⇒ ⇒ ⇒
+          # rustc was given two input files and refused.
+          MSYS2_ARG_CONV_EXCL: '*'
+        run: |
+          set -euo pipefail
           # **The build machine's paths are not in the binary** — the panic
           # locations carry the source path, and that path is the build
           # machine's home directory. `-C remap-path-prefix` says where they
           # go instead.
-          RUSTFLAGS: >-
-            --remap-path-prefix=$CARGO_HOME/registry=/cargo
-            --remap-path-prefix=$GITHUB_WORKSPACE=/src
-        run: |
-          set -euo pipefail
+          #
+          # **In the shell, not in the workflow** — the workflow's `env:` is
+          # taken literally, so `$CARGO_HOME` stayed a name and the remap
+          # matched nothing.
+          export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo --remap-path-prefix=${GITHUB_WORKSPACE:-$PWD}=/src"
+
           if [ "${{ matrix.cross }}" = "true" ]; then
             ./scripts/macos-cross-build.sh ${{ matrix.target }}
           else
