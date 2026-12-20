@@ -14,21 +14,18 @@ jobs:
         shell: bash
         run: |
           set -x
-          work="$(mktemp -d)"
+          ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc || true
+          echo "=== END script ==="
+      - name: after
+        if: always()
+        shell: bash
+        run: |
+          set -x
+          work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           echo "WORK=$work"
-          cd "$work"
-          cat > main.c <<'CEOF'
-          #include <stdio.h>
-          int main(void){ printf("hello from exe\n"); return 0; }
-          CEOF
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD main.c /Fe:main.exe
-          ls -la main.exe
-          echo "=== A: relative path with cd (like the script) ==="
-          ( cd "$work" && ls -la "main.exe" && "$work/main.exe" "arg" ) ; echo "EXIT_A=$?"
-          echo "=== B: just cd && run ==="
-          ( cd "$work" && "./main.exe" "arg" ) ; echo "EXIT_B=$?"
-          echo "=== C: absolute msys path ==="
-          "$work/main.exe" ; echo "EXIT_C=$?"
-          echo "=== D: windows path ==="
-          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$(cygpath -w "$work/main.exe")"; echo "EXIT_D=$?"
-          echo "=== end ==="
+          ls -la "$work" 2>&1 | head -20
+          if [ -f "$work/verify.exe" ]; then
+            MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents "$work/verify.exe"
+            echo "=== try running it ==="
+            "$work/verify.exe" v.parquet; echo "EXIT=$?"
+          fi
