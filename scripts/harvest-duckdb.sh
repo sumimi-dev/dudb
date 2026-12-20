@@ -1342,8 +1342,12 @@ case "$target" in
     #
     # **MSVC emits no debug information** unless it is asked to, so there is
     # nothing to turn off here.
-    export CFLAGS="${CFLAGS:-} /std:c++17 /pathmap:$(win_path "$repo")=."
-    export CXXFLAGS="${CXXFLAGS:-} /std:c++17 /pathmap:$(win_path "$repo")=."
+    #
+    # **/bigobj** — the amalgamation's unity build has more sections than
+    # the object file format allows: "number of sections exceeded object
+    # file format limit".
+    export CFLAGS="${CFLAGS:-} /bigobj /std:c++17 /pathmap:$(win_path "$repo")=."
+    export CXXFLAGS="${CXXFLAGS:-} /bigobj /std:c++17 /pathmap:$(win_path "$repo")=."
     ;;
   *)
     export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0 -ffile-prefix-map=$repo=."
