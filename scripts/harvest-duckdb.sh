@@ -1322,9 +1322,12 @@ outdir="$(dirname "$lib")"
 # **The header** — the one the build made. It travels with the package: a
 # program that links the library needs it, and the package has to be able
 # to say what it needs by itself.
+# **Where the crate puts its sources** — next to the profile directory:
+# `target/duckdb-sources` for a native build, `target/<triple>/duckdb-sources`
+# for a cross build.
 header="$(find_newest "$repo/target/duckdb-sources" -name duckdb.h)"
 if [[ -z "$header" ]]; then
-  header="$(find_newest "$build_dir/duckdb-sources" -name duckdb.h)"
+  header="$(find_newest "$repo/target/$target/duckdb-sources" -name duckdb.h)"
 fi
 if [[ -n "$header" && -f "$header" ]]; then
   cp "$header" "$pkg/duckdb.h"
