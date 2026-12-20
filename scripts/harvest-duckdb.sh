@@ -806,10 +806,18 @@ link_trial_msvc() {
   # that DLL on disk (`Win32 error 0n2`) ⇒ ⇒ ⇒ and the shell sees exit 127.
   # The symbols are in `duckdb_static.lib` itself, so the declaration has to
   # be plain.
+  #
+  # **/OPT:NOREF** — MSVC's linker drops a function nothing references
+  # (`/OPT:REF`), and the library was built with `/Gy` (every function in a
+  # section of its own) ⇒ ⇒ ⇒ so the catalog is dropped ⇒ ⇒ ⇒ and the
+  # transaction manager is left without it ⇒ ⇒ ⇒ and the database says
+  # "DuckTransactionManager should only be created together with a
+  # DuckCatalog" ⇒ ⇒ ⇒ and, before that, the static initializer crashes.
+  # Nothing is dropped that the program does not ask for by name.
   MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD \
     "/I$(win_path "$pkg")" \
     "$(win_path "$source")" "/Fe:$(win_path "$program")" \
-    /link "${path_args[@]}" "${libs[@]}" 2> "$work/link.log"
+    /link /OPT:NOREF "${path_args[@]}" "${libs[@]}" 2> "$work/link.log"
 }
 
 # **Who has what the linker wants** — the archives around, once.
