@@ -16,27 +16,7 @@ jobs:
           set -x
           work=/c/Users/RUNNER~1/AppData/Local/Temp/dudbdiag
           mkdir -p "$work"
-          # build the package once, then keep the artifacts
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc || true
           echo "=== END script ==="
-      - name: after
-        if: always()
-        shell: bash
-        run: |
-          set -x
-          # find every temp dir with a verify.exe in it
-          for d in /c/Users/RUNNER~1/AppData/Local/Temp/tmp.*; do
-            if [ -f "$d/verify.exe" ]; then
-              echo "FOUND $d"
-              cp "$d/verify.exe" /c/Users/RUNNER~1/AppData/Local/Temp/verify_keep.exe
-              cp "$d/link.log" /c/Users/RUNNER~1/AppData/Local/Temp/link_keep.log 2>/dev/null || true
-              break
-            fi
-          done
-          ls -la /c/Users/RUNNER~1/AppData/Local/Temp/verify_keep.exe
-          echo "=== dependents ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents /c/Users/RUNNER~1/AppData/Local/Temp/verify_keep.exe
-          echo "=== run it ==="
-          /c/Users/RUNNER~1/AppData/Local/Temp/verify_keep.exe v.parquet; echo "EXIT=$?"
-          echo "=== run via cmd ==="
-          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\verify_keep.exe v.parquet"; echo "EXIT_CMD=$?"
+          # the script's trap removed its own work dir; find it anyway
+          ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -5
