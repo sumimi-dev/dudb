@@ -14,28 +14,21 @@ jobs:
         shell: bash
         run: |
           set -x
-          cd "$RUNNER_TEMP"
+          work="$(mktemp -d)"
+          echo "WORK=$work"
+          cd "$work"
           cat > main.c <<'CEOF'
           #include <stdio.h>
           int main(void){ printf("hello from exe\n"); return 0; }
           CEOF
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD main.c /Fe:main_md.exe
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MT main.c /Fe:main_mt.exe
-          ls -la main_md.exe main_mt.exe
-          echo "=== dumpbin dependents MD ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents main_md.exe
-          echo "=== dumpbin dependents MT ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents main_mt.exe
-          echo "=== run /MD exe from git bash ==="
-          ./main_md.exe; echo "EXIT_MD=$?"
-          echo "=== run /MT exe from git bash ==="
-          ./main_mt.exe; echo "EXIT_MT=$?"
-          echo "=== run /MD exe via cmd.exe ==="
-          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "main_md.exe"; echo "EXIT_CMD=$?"
-          echo "=== PATH has redist? ==="
-          echo "$PATH" | tr ':' '\n' | grep -i -E "redist|ucrt" || echo "NO REDIST ON PATH"
-          echo "=== system32 runtime dlls ==="
-          ls -la /c/Windows/System32/vcruntime140.dll /c/Windows/System32/msvcp140.dll /c/Windows/System32/ucrtbase.dll 2>&1
-          echo "=== VCToolsRedistDir ==="
-          ls -la "$VCToolsRedistDir" 2>&1
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD main.c /Fe:main.exe
+          ls -la main.exe
+          echo "=== A: relative path with cd (like the script) ==="
+          ( cd "$work" && ls -la "main.exe" && "$work/main.exe" "arg" ) ; echo "EXIT_A=$?"
+          echo "=== B: just cd && run ==="
+          ( cd "$work" && "./main.exe" "arg" ) ; echo "EXIT_B=$?"
+          echo "=== C: absolute msys path ==="
+          "$work/main.exe" ; echo "EXIT_C=$?"
+          echo "=== D: windows path ==="
+          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$(cygpath -w "$work/main.exe")"; echo "EXIT_D=$?"
           echo "=== end ==="
