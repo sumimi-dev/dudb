@@ -19,36 +19,15 @@ jobs:
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           pkgwin="$(cygpath -w "$work/pkg")"
-          cat > "$work/probe.c" <<'CEOF'
-          #include "duckdb.h"
-          #include <stdio.h>
-          int main(void) {
-              duckdb_database db; duckdb_connection con; duckdb_result r;
-              if (duckdb_open(0, &db)) { printf("open failed\n"); return 1; }
-              if (duckdb_connect(db, &con)) { printf("connect failed\n"); return 2; }
-              if (duckdb_query(con, "SELECT 1", &r)) { printf("query failed\n"); return 3; }
-              printf("probe ok: %lld\n", (long long)duckdb_value_int64(&r, 0, 0));
-              duckdb_destroy_result(&r); duckdb_disconnect(&con); duckdb_close(&db);
-              return 0;
-          }
-          CEOF
-          srcwin="$(cygpath -w "$work/probe.c")"
-          echo "=== A: /MD (what the script does) ==="
-          outA="$(cygpath -w "$work/probeA.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outA" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
-          "$work/probeA.exe"; echo "A_EXIT=$?"
-          echo "=== B: /MT (static CRT) ==="
-          outB="$(cygpath -w "$work/probeB.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MT "/I$pkgwin" "$srcwin" "/Fe:$outB" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
-          "$work/probeB.exe"; echo "B_EXIT=$?"
-          echo "=== C: /MD but with the OLD msvc (14.29) that vswhere picked ==="
-          old="/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.29.30133/bin/HostX64/x64"
-          oldwin="$(cygpath -w "$old")"
-          outC="$(cygpath -w "$work/probeC.exe")"
-          MSYS2_ARG_CONV_EXCL='*' "$oldwin/cl.exe" /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outC" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
-          "$work/probeC.exe"; echo "C_EXIT=$?"
-          echo "=== D: no /WHOLEARCHIVE on the autoregister ==="
-          outD="$(cygpath -w "$work/probeD.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outD" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib"
-          "$work/probeD.exe"; echo "D_EXIT=$?"
+          echo "=== the archive members: are they LTCG? ==="
+          MSYS2_ARG_CONV_EXCL='*' lib.exe -NOLOGO -LIST "$pkgwin\\duckdb_static.lib" 2>&1 | head -20
+          echo "=== the compiler version recorded in an object ==="
+          # pull one object out and look at its directives
+          mkdir -p /c/Users/RUNNER~1/AppData/Local/Temp/objx
+          cd /c/Users/RUNNER~1/AppData/Local/Temp/objx
+          MSYS2_ARG_CONV_EXCL='*' lib.exe -NOLOGO -EXTRACT:duckdb_static.lib "/c/Users/RUNNER~1/AppData/Local/Temp/objx/" 2>&1 | head -3
+          ls | head -5
+          echo "=== does the exe link with /LTCG? ==="
+          # check the linker directive in the exe's own import
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /directives "$(cygpath -w "$work/verify.exe")" 2>&1 | head -30
           echo "=== done ==="
