@@ -34,6 +34,11 @@ esac
 # directory.
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-F$STUBS -C link-arg=-L$STUBS -C link-arg=-lobjc --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo --remap-path-prefix=$ROOT=/src"
 
+# **The C++ half needs its own** — the compiler writes the source path into
+# the assert messages, and that path is the build machine's home directory.
+export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$ROOT=."
+export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$ROOT=."
+
 # The linker wrapper: zig's driver splits a `-Wl,` list on commas, and rustc
 # hands it `-Wl,-force_load <archive>` and `-Wl,-dead_strip`.
 TRIPLE="$(echo "$TARGET" | tr '[:lower:]-' '[:upper:]_')"

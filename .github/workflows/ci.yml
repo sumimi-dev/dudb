@@ -42,9 +42,9 @@ jobs:
         env:
           CC: clang
           CXX: clang++
-          CFLAGS: -ffunction-sections -fdata-sections
-          CXXFLAGS: -ffunction-sections -fdata-sections
-          RUSTFLAGS: -C link-arg=-Wl,--gc-sections
+          CFLAGS: -ffunction-sections -fdata-sections -ffile-prefix-map=$GITHUB_WORKSPACE=.
+          CXXFLAGS: -ffunction-sections -fdata-sections -ffile-prefix-map=$GITHUB_WORKSPACE=.
+          RUSTFLAGS: -C link-arg=-Wl,--gc-sections --remap-path-prefix=$CARGO_HOME/registry=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/src
         run: cargo test --all
 
   # **The macOS binary, cross-built** — the release builds it that way (the
