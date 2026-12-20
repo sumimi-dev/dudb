@@ -15,30 +15,13 @@ jobs:
         run: |
           set +e
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/w3
+          work=/c/Users/RUNNER~1/AppData/Local/Temp/w4
           rm -rf "$work"; mkdir -p "$work/pkg"
           curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
           tar xJf "$work/p.tar.xz" -C "$work/pkg"
-          echo "=== is there a pdb? ==="
-          ls -la "$work/pkg" | head -20
           pkgwin="$(cygpath -w "$work/pkg")"
-          cat > "$work/probe.c" <<'CEOF'
-          #include "duckdb.h"
-          #include <stdio.h>
-          int main(void) {
-              duckdb_database db; duckdb_connection con; duckdb_result r;
-              if (duckdb_open(0, &db)) { printf("open failed\n"); return 1; }
-              if (duckdb_connect(db, &con)) { printf("connect failed\n"); return 2; }
-              if (duckdb_query(con, "SELECT 1", &r)) { printf("query failed\n"); return 3; }
-              printf("probe ok: %lld\n", (long long)duckdb_value_int64(&r, 0, 0));
-              return 0;
-          }
-          CEOF
-          srcwin="$(cygpath -w "$work/probe.c")"
-          outwin="$(cygpath -w "$work/probe.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outwin" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probe.exe"
-          echo "=== cdb: the exact instruction and its source ==="
-          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
-          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; .ecxr; kv; .echo ---; ub @rsp+40 L3; .echo ===END===" "$outwin" 2>&1 | grep -vE "^ModLoad|^\(|Repository|Extension|Nuget|^$|^ " | tail -40
+          echo "=== the exported symbols of duckdb_static.lib ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /exports "$pkgwin\\duckdb_static.lib" 2>&1 | grep -iE "duckdb_open|duckdb_connect|__imp|ordinal" | head -20
+          echo "=== what does duckdb.h say about the API macro? ==="
+          grep -n "DUCKDB_API\|__declspec\|DUCKDB_STATIC_BUILD\|DUCK_BUILD_LIBRARY\|dllimport\|dllexport" "$work/pkg/duckdb.h" | head -30
           echo "=== done ==="
