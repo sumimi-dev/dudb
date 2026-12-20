@@ -170,6 +170,11 @@ to_darwin_archive() {
   # **Unpack and pack again** — the members keep their names ✓ (the long
   # ones among them ✓) and the symbol table is written by the archiver ✓.
   ( cd "$staging" && ar x "$archive" )
+  # **The old symbol table goes** — unpacking brings it out as a file (it is
+  # a member like any other ✓), and packing it again would leave the
+  # archive with two of them: the linker says "multiple SYMDEF member files
+  # found" ✓.
+  rm -f "$staging"/__.SYMDEF "$staging"/'/' 2>/dev/null || true
   ( cd "$staging" && "$ar" --format=darwin rcs "$archive" ./* )
   after="$(wc -c < "$archive")"
   echo "  the archive is in Apple's format now: $before to $after bytes"
