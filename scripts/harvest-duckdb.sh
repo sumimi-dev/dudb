@@ -1420,5 +1420,13 @@ fi
 # the library.
 link_lines=("duckdb_static_extension_autoregister:whole" "duckdb_static:static")
 
+# **The Restart Manager** — DuckDB's Windows filesystem code uses it (it
+# unlocks the files another process has open), and the `duckdb` crate only
+# names it when it compiles the library itself. A product that links this
+# package has to name it too.
+if [[ "$target" == *windows* ]]; then
+  link_lines+=("rstrtmgr")
+fi
+
 features=("core_functions" "parquet" "json")
 write_package "$header"
