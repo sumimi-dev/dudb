@@ -20,6 +20,6 @@ jobs:
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           win="$(cygpath -w "$work/verify.exe")"
           cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
-          echo "=== cdb: the invalid parameter message ==="
-          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; .ecxr; r; .echo ---; k; ub; .echo ===END===" "$win" v.parquet 2>&1 | grep -vE "^\s*$" | tail -60
+          echo "=== cdb: disassemble the call site and find the argument ==="
+          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; .ecxr; kv; .echo ---; u 00007ff7\`ce0ac145 00007ff7\`ce0ac241; .echo ===END===" "$win" v.parquet 2>&1 | grep -vE "^ModLoad|^\(8d0" | tail -60
           echo "=== done ==="
