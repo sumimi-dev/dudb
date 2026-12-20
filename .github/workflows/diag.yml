@@ -19,14 +19,26 @@ jobs:
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           win="$(cygpath -w "$work/verify.exe")"
-          echo "=== the link.log (what the linker said) ==="
-          cat "$work/link.log" | grep -v LNK4217 | head -40
-          echo "=== link.txt ==="
-          cat "$work/pkg/link.txt"
-          echo "=== link-search.txt ==="
-          cat "$work/pkg/link-search.txt"
-          echo "=== features.txt ==="
-          cat "$work/pkg/features.txt"
-          echo "=== the static lib: what compiler version? ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /headers "$work/pkg/duckdb_static.lib" 2>&1 | head -25
+          echo "=== does a plain probe program with the same lib run? ==="
+          # the script's own probe.c (no parquet, no httpfs) -- link it ourselves
+          cat > "$work/probe.c" <<'CEOF'
+          #include "duckdb.h"
+          #include <stdio.h>
+          int main(void) {
+              duckdb_database db; duckdb_connection con; duckdb_result r;
+              if (duckdb_open(0, &db)) { printf("open failed\n"); return 1; }
+              if (duckdb_connect(db, &con)) { printf("connect failed\n"); return 2; }
+              if (duckdb_query(con, "SELECT 1", &r)) { printf("query failed\n"); return 3; }
+              printf("probe ok: %lld\n", (long long)duckdb_value_int64(&r, 0, 0));
+              duckdb_destroy_result(&r); duckdb_disconnect(&con); duckdb_close(&db);
+              return 0;
+          }
+          CEOF
+          pkgwin="$(cygpath -w "$work/pkg")"
+          srcwin="$(cygpath -w "$work/probe.c")"
+          outwin="$(cygpath -w "$work/probe.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outwin" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
+          echo "=== run probe ==="
+          "$work/probe.exe"
+          echo "PROBE_EXIT=$?"
           echo "=== done ==="
