@@ -15,7 +15,7 @@ jobs:
         run: |
           set +e
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/w5
+          work=/c/Users/RUNNER~1/AppData/Local/Temp/w6
           rm -rf "$work"; mkdir -p "$work/pkg"
           curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
           tar xJf "$work/p.tar.xz" -C "$work/pkg"
@@ -33,14 +33,14 @@ jobs:
           }
           CEOF
           srcwin="$(cygpath -w "$work/probe.c")"
-          echo "=== G: WITH -DDUCKDB_STATIC_BUILD ==="
-          outG="$(cygpath -w "$work/probeG.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$pkgwin" "$srcwin" "/Fe:$outG" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probeG.exe" 2>&1
-          "$work/probeG.exe"; echo "G_EXIT=$?"
-          echo "=== H: WITHOUT it (the script's way) ==="
-          outH="$(cygpath -w "$work/probeH.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outH" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probeH.exe" 2>&1
-          "$work/probeH.exe"; echo "H_EXIT=$?"
+          echo "=== I: /DDUCKDB_STATIC_BUILD + rstrtmgr.lib ==="
+          outI="$(cygpath -w "$work/probeI.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$pkgwin" "$srcwin" "/Fe:$outI" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probeI.exe" 2>&1
+          "$work/probeI.exe"; echo "I_EXIT=$?"
+          echo "=== J: no DUCKDB_STATIC_BUILD but with rstrtmgr.lib ==="
+          outJ="$(cygpath -w "$work/probeJ.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outJ" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probeJ.exe" 2>&1
+          "$work/probeJ.exe"; echo "J_EXIT=$?"
           echo "=== done ==="
