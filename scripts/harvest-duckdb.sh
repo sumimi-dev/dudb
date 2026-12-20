@@ -1040,9 +1040,19 @@ fi
 # that one instead of the Microsoft's. Visual Studio knows where its tools
 # are, and it says so.
 if [[ "$target" == *windows* ]]; then
+  # **The tools for the architecture being built** — Visual Studio keeps a
+  # directory per target, and the machine's own architecture is not always
+  # the one being built (the `windows-11-arm` runner builds the ARM64
+  # library) ⇒ ⇒ ⇒ the x64 tools would build x64 code under an ARM64 name
+  # ⇒ ⇒ ⇒ and the product's link would say "library machine type 'x64'
+  # conflicts with target machine type 'ARM64'" ⇒ ⇒ ⇒.
+  case "$target" in
+    aarch64-pc-windows-msvc) msvc_arch="arm64" ;;
+    *) msvc_arch="x64" ;;
+  esac
   vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
   if [[ -x "$vswhere" ]]; then
-    MSVC="$("$vswhere" -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64' 2>/dev/null | head -1)"
+    MSVC="$("$vswhere" -latest -products '*' -find "VC/Tools/MSVC/*/bin/Host*/$msvc_arch" 2>/dev/null | head -1)"
   fi
   if [[ -z "$MSVC" ]]; then
     for dir in $(echo "$PATH" | tr ':' '\n'); do
