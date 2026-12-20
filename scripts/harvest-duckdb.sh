@@ -799,7 +799,15 @@ link_trial_msvc() {
   # **/MD** — the dynamic C runtime, which is what the archive was built
   # against (the C++ compiler picks it by default; a program that links it
   # by hand has to say so).
-  MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$(win_path "$pkg")" \
+  #
+  # **/DDUCKDB_STATIC_BUILD** — the header declares every C API function as
+  # `__declspec(dllimport)` unless this is defined ⇒ ⇒ ⇒ the linker writes an
+  # import table entry for `duckdb.dll` ⇒ ⇒ ⇒ the exe will not start without
+  # that DLL on disk (`Win32 error 0n2`) ⇒ ⇒ ⇒ and the shell sees exit 127.
+  # The symbols are in `duckdb_static.lib` itself, so the declaration has to
+  # be plain.
+  MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD \
+    "/I$(win_path "$pkg")" \
     "$(win_path "$source")" "/Fe:$(win_path "$program")" \
     /link "${path_args[@]}" "${libs[@]}" 2> "$work/link.log"
 }
