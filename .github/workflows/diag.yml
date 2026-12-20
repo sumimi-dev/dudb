@@ -15,10 +15,14 @@ jobs:
         run: |
           set +e
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/w2
+          work=/c/Users/RUNNER~1/AppData/Local/Temp/w3
           rm -rf "$work"; mkdir -p "$work/pkg"
           curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
           tar xJf "$work/p.tar.xz" -C "$work/pkg"
+          echo "=== features.txt ==="; cat "$work/pkg/features.txt"
+          echo "=== link.txt ==="; cat "$work/pkg/link.txt"
+          echo "=== link-search.txt ==="; cat "$work/pkg/link-search.txt"
+          pkgwin="$(cygpath -w "$work/pkg")"
           cat > "$work/probe.c" <<'CEOF'
           #include "duckdb.h"
           #include <stdio.h>
@@ -31,11 +35,15 @@ jobs:
               return 0;
           }
           CEOF
-          pkgwin="$(cygpath -w "$work/pkg")"
           srcwin="$(cygpath -w "$work/probe.c")"
-          outwin="$(cygpath -w "$work/probe.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outwin" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -v LNK4217
-          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
-          echo "=== cdb: resolve the caller with ln ==="
-          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; .ecxr; kv; .echo ---; ln @rbp+8; .echo ===END===" "$outwin" 2>&1 | grep -vE "^ModLoad|^\(" | tail -40
+          echo "=== E: only the autoregister lib (no duckdb_static) ==="
+          outE="$(cygpath -w "$work/probeE.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outE" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probeE.exe" 2>&1
+          "$work/probeE.exe"; echo "E_EXIT=$?"
+          echo "=== F: duckdb_static only (no autoregister, no wholearchive) ==="
+          outF="$(cygpath -w "$work/probeF.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outF" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probeF.exe" 2>&1
+          "$work/probeF.exe"; echo "F_EXIT=$?"
           echo "=== done ==="
