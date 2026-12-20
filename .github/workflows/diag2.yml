@@ -1,0 +1,26 @@
+name: diag2
+on:
+  push:
+    branches: [diag/win127]
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: The MSVC tools
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: diag
+        shell: bash
+        run: |
+          set +e
+          set -x
+          # build the amalgamation the way the harvest script does (cc mode)
+          export CFLAGS="${CFLAGS:-} /Gy /bigobj /std:c++17 /pathmap:$(cygpath -w "$PWD")=."
+          export CXXFLAGS="${CXXFLAGS:-} /Gy /bigobj /std:c++17 /pathmap:$(cygpath -w "$PWD")=."
+          echo "CXXFLAGS=$CXXFLAGS"
+          cargo build --release --lib 2>&1 | tail -20
+          echo "=== build done ==="
+          find target/release/build -name "duckdb_static.lib" | head
+          find target/release/build -name "*.lib" | head
