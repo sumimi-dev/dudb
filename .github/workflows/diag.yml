@@ -15,18 +15,24 @@ jobs:
         run: |
           set +e
           set -x
+          echo "=== vswhere finds ==="
+          "/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -find 'VC/Tools/MSVC/*/bin/Hostx64/x64'
+          echo "=== all MSVC versions installed ==="
+          ls -1 "/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/"
+          echo "=== the cl.exe on the PATH ==="
+          which cl.exe
+          MSYS2_ARG_CONV_EXCL='*' cl.exe 2>&1 | head -3
+          echo "=== the version of cl.exe that vswhere points at ==="
+          MSYS2_ARG_CONV_EXCL='*' "/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.29.30133/bin/HostX64/x64/cl.exe" 2>&1 | head -3
+          echo "=== the duckdb static lib: what CRT was it built with? ==="
           sed -i "s|^trap 'rm -rf \"\$work\"' EXIT$|true|" scripts/harvest-duckdb.sh
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
-          win="$(cygpath -w "$work/verify.exe")"
-          echo "=== every imported function that comes from the CRT ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /imports "$win" | sed -n '/MSVCP140.dll/,/^$/p' | head -60
-          echo "=== the stack buffer overrun code: 0xC0000409 ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
-            \$p = Start-Process -FilePath '$win' -ArgumentList 'v.parquet' -NoNewWindow -Wait -PassThru
-            Write-Host ('EXITCODE_HEX=0x' + ('{0:X8}' -f \$p.ExitCode))
-          "
-          echo "=== does a plain duckdb probe link and run? (the simple probe.c) ==="
-          echo "=== check the msvcp140 in the redist dir actually exists ==="
-          ls -la "/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Redist/MSVC/14.52.37025/x64/" 2>&1 | head
+          echo "WORK=$work"
+          echo "--- link.txt ---"
+          cat "$work/pkg/link.txt"
+          echo "--- link-search.txt ---"
+          cat "$work/pkg/link-search.txt"
+          echo "--- features.txt ---"
+          cat "$work/pkg/features.txt"
           echo "=== done ==="
