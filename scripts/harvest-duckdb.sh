@@ -1228,8 +1228,12 @@ case "$target" in
     # unless it is asked to, so there is nothing to turn off here.
     # **/std:c++17** — DuckDB uses `std::string_view`, and MSVC's default
     # is C++14.
-    export CFLAGS="${CFLAGS:-} /Gy /std:c++17 /pathmap:$(win_path "$repo")=."
-    export CXXFLAGS="${CXXFLAGS:-} /Gy /std:c++17 /pathmap:$(win_path "$repo")=."
+    #
+    # **/bigobj** — every function in a section of its own (`/Gy`) means the
+    # amalgamation's object file has more sections than the format allows:
+    # "number of sections exceeded object file format limit".
+    export CFLAGS="${CFLAGS:-} /Gy /bigobj /std:c++17 /pathmap:$(win_path "$repo")=."
+    export CXXFLAGS="${CXXFLAGS:-} /Gy /bigobj /std:c++17 /pathmap:$(win_path "$repo")=."
     ;;
   *)
     export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0 -ffile-prefix-map=$repo=."
