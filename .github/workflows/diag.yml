@@ -19,15 +19,19 @@ jobs:
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           pkgwin="$(cygpath -w "$work/pkg")"
-          echo "=== the archive members: are they LTCG? ==="
-          MSYS2_ARG_CONV_EXCL='*' lib.exe -NOLOGO -LIST "$pkgwin\\duckdb_static.lib" 2>&1 | head -20
-          echo "=== the compiler version recorded in an object ==="
-          # pull one object out and look at its directives
-          mkdir -p /c/Users/RUNNER~1/AppData/Local/Temp/objx
-          cd /c/Users/RUNNER~1/AppData/Local/Temp/objx
-          MSYS2_ARG_CONV_EXCL='*' lib.exe -NOLOGO -EXTRACT:duckdb_static.lib "/c/Users/RUNNER~1/AppData/Local/Temp/objx/" 2>&1 | head -3
-          ls | head -5
-          echo "=== does the exe link with /LTCG? ==="
-          # check the linker directive in the exe's own import
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /directives "$(cygpath -w "$work/verify.exe")" 2>&1 | head -30
+          echo "=== members of the merged lib (windows path) ==="
+          MSYS2_ARG_CONV_EXCL='*' lib.exe -NOLOGO -LIST "$pkgwin\\duckdb_static.lib" 2>&1 | head -15
+          echo "=== is there a cdb / windbg? ==="
+          ls -la "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" 2>&1
+          echo "=== enable WER local dumps and run ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
+            New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps' -Force | Out-Null
+            New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\verify.exe' -Name DumpFolder -Value 'C:\Users\RUNNER~1\AppData\Local\Temp\dumps' -PropertyType String -Force | Out-Null
+            New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\verify.exe' -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+            Write-Host 'WERS on'
+          " 2>&1
+          echo "=== run and look for a dump ==="
+          "$work/verify.exe" v.parquet
+          echo "RUN_EXIT=$?"
+          ls -la /c/Users/RUNNER~1/AppData/Local/Temp/dumps 2>&1
           echo "=== done ==="
