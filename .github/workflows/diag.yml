@@ -23,8 +23,33 @@ jobs:
           tar xzf duckdb.tar.gz
           mv duckdb-2.0.1 src
           cd src
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_UNITTESTS=OFF -DBUILD_SHELL=OFF -DBUILD_BENCHMARKS=OFF -DENABLE_SANITIZER=OFF -DEXTENSION_STATIC_BUILD=1 -DSKIP_EXTENSIONS="icu"
-          echo "=== configure done ==="
-          cmake --build build -j"$(nproc)" --target duckdb_static 2>&1 | tail -20
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_UNITTESTS=OFF -DBUILD_SHELL=OFF -DBUILD_BENCHMARKS=OFF -DENABLE_SANITIZER=OFF -DEXTENSION_STATIC_BUILD=1 -DSKIP_EXTENSIONS="icu" > cmake.log 2>&1
+          cmake --build build -j"$(nproc)" --target duckdb_static > build.log 2>&1
           echo "=== build done ==="
-          find build -name "duckdb_static.lib" | head
+          find build -name "duckdb_static.lib"
+          lib="$(find build -name "duckdb_static.lib" | head -1)"
+          echo "LIB=$lib"
+          cat > probe.c <<'CEOF'
+          #include "duckdb.h"
+          #include <stdio.h>
+          int main(void) {
+              duckdb_database db; duckdb_connection con; duckdb_result r;
+              printf("before open\n"); fflush(stdout);
+              if (duckdb_open(NULL, &db)) { printf("open failed\n"); return 1; }
+              printf("opened\n"); fflush(stdout);
+              if (duckdb_connect(db, &con)) { printf("connect failed\n"); return 2; }
+              if (duckdb_query(con, "SELECT 42", &r)) { printf("query failed\n"); return 3; }
+              printf("probe ok: %lld\n", (long long)duckdb_value_int64(&r, 0, 0));
+              return 0;
+          }
+          CEOF
+          inc="$(cygpath -w "$work/src/src/include")"
+          libwin="$(cygpath -w "$lib")"
+          srcwin="$(cygpath -w "$work/probe.c")"
+          outwin="$(cygpath -w "$work/probe.exe")"
+          echo "=== link the RAW lib ==="
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$inc" "$srcwin" "/Fe:$outwin" /link "/LIBPATH:$(dirname "$libwin")" "$libwin" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probe.exe" 2>&1
+          echo "=== run it ==="
+          "$work/probe.exe"; echo "RAW_EXIT=$?"
+          echo "=== done ==="
