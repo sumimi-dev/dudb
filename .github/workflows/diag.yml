@@ -15,7 +15,7 @@ jobs:
         run: |
           set +e
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/w6
+          work=/c/Users/RUNNER~1/AppData/Local/Temp/w7
           rm -rf "$work"; mkdir -p "$work/pkg"
           curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
           tar xJf "$work/p.tar.xz" -C "$work/pkg"
@@ -25,22 +25,26 @@ jobs:
           #include <stdio.h>
           int main(void) {
               duckdb_database db; duckdb_connection con; duckdb_result r;
-              if (duckdb_open(0, &db)) { printf("open failed\n"); return 1; }
+              if (duckdb_open(NULL, &db)) { printf("open failed\n"); return 1; }
               if (duckdb_connect(db, &con)) { printf("connect failed\n"); return 2; }
-              if (duckdb_query(con, "SELECT 1", &r)) { printf("query failed\n"); return 3; }
+              if (duckdb_query(con, "SELECT 42", &r)) { printf("query failed\n"); return 3; }
               printf("probe ok: %lld\n", (long long)duckdb_value_int64(&r, 0, 0));
+              duckdb_destroy_result(&r); duckdb_disconnect(&con); duckdb_close(&db);
               return 0;
           }
           CEOF
           srcwin="$(cygpath -w "$work/probe.c")"
-          echo "=== I: /DDUCKDB_STATIC_BUILD + rstrtmgr.lib ==="
           outI="$(cygpath -w "$work/probeI.exe")"
           MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$pkgwin" "$srcwin" "/Fe:$outI" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probeI.exe" 2>&1
+          echo "=== run ==="
           "$work/probeI.exe"; echo "I_EXIT=$?"
-          echo "=== J: no DUCKDB_STATIC_BUILD but with rstrtmgr.lib ==="
-          outJ="$(cygpath -w "$work/probeJ.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outJ" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probeJ.exe" 2>&1
-          "$work/probeJ.exe"; echo "J_EXIT=$?"
+          echo "=== the real verify.c, with the fix ==="
+          # take verify.c from the script
+          sed -n '/cat > "\$work\/verify.c" <<.EOF./,/^EOF$/p' scripts/harvest-duckdb.sh | sed '1d;$d' > "$work/verify.c"
+          wc -l "$work/verify.c"
+          outV="$(cygpath -w "$work/verify.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$pkgwin" "$(cygpath -w "$work/verify.c")" "/Fe:$outV" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
+          echo "=== run verify ==="
+          cd "$work" && "$work/verify.exe" verify.parquet; echo "V_EXIT=$?"
+          ls -la "$work/verify.parquet" 2>&1
           echo "=== done ==="
