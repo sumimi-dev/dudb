@@ -19,12 +19,16 @@ jobs:
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           win="$(cygpath -w "$work/verify.exe")"
-          echo "=== bash run ==="
+          echo "=== the exe: imports from the CRT ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /imports "$win" | grep -A3 -E "MSVCP140|VCRUNTIME140" | head -40
+          echo "=== the newer CRT in the redist dir ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /exports "/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC143.CRT/MSVCP140.dll" | head -5
+          echo "=== try with the redist CRT on the PATH ==="
+          export PATH="/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC143.CRT:$PATH"
           "$work/verify.exe" v.parquet
-          echo "BASH_EXIT=$?"
-          echo "=== cmd run ==="
-          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$win v.parquet"
-          echo "CMD_EXIT=$?"
-          echo "=== event log ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('EVT: ' + \$_.Message) }"
+          echo "WITH_REDIST_EXIT=$?"
+          echo "=== the System32 msvcp140 version ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "Get-Item 'C:\Windows\System32\msvcp140.dll' | ForEach-Object { \$_.VersionInfo | Format-List FileVersion,ProductVersion }"
+          echo "=== the redist msvcp140 version ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "Get-Item 'C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Redist\MSVC\14.52.37025\x64\Microsoft.VC143.CRT\msvcp140.dll' | ForEach-Object { \$_.VersionInfo | Format-List FileVersion,ProductVersion }"
           echo "=== done ==="
