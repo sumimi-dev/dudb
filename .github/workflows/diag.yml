@@ -7,7 +7,9 @@ jobs:
   diag:
     runs-on: windows-latest
     steps:
-      - uses: ilammy/msvc-dev-cmd:v1
+      - uses: actions/checkout@v4
+      - name: The MSVC tools
+        uses: ilammy/msvc-dev-cmd@v1
       - name: diag
         shell: bash
         run: |
