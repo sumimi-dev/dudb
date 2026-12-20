@@ -19,9 +19,8 @@ jobs:
           rm -rf "$work"; mkdir -p "$work/pkg"
           curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
           tar xJf "$work/p.tar.xz" -C "$work/pkg"
-          echo "=== features.txt ==="; cat "$work/pkg/features.txt"
-          echo "=== link.txt ==="; cat "$work/pkg/link.txt"
-          echo "=== link-search.txt ==="; cat "$work/pkg/link-search.txt"
+          echo "=== is there a pdb? ==="
+          ls -la "$work/pkg" | head -20
           pkgwin="$(cygpath -w "$work/pkg")"
           cat > "$work/probe.c" <<'CEOF'
           #include "duckdb.h"
@@ -36,14 +35,10 @@ jobs:
           }
           CEOF
           srcwin="$(cygpath -w "$work/probe.c")"
-          echo "=== E: only the autoregister lib (no duckdb_static) ==="
-          outE="$(cygpath -w "$work/probeE.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outE" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probeE.exe" 2>&1
-          "$work/probeE.exe"; echo "E_EXIT=$?"
-          echo "=== F: duckdb_static only (no autoregister, no wholearchive) ==="
-          outF="$(cygpath -w "$work/probeF.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outF" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
-          ls -la "$work/probeF.exe" 2>&1
-          "$work/probeF.exe"; echo "F_EXIT=$?"
+          outwin="$(cygpath -w "$work/probe.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outwin" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probe.exe"
+          echo "=== cdb: the exact instruction and its source ==="
+          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
+          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; .ecxr; kv; .echo ---; ub @rsp+40 L3; .echo ===END===" "$outwin" 2>&1 | grep -vE "^ModLoad|^\(|Repository|Extension|Nuget|^$|^ " | tail -40
           echo "=== done ==="
