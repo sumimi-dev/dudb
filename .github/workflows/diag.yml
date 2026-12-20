@@ -19,14 +19,16 @@ jobs:
           echo "=== END script ==="
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           win="$(cygpath -w "$work/verify.exe")"
-          echo "WIN=$win"
-          echo "=== dependents (windows path, no conversion) ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents "$win"
-          echo "=== headers ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /headers "$win" | head -30
-          echo "=== run via cmd with windows path ==="
-          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$win v.parquet"; echo "EXIT_CMD=$?"
-          echo "=== where is the exe ==="
-          ls -la "$work"
-          echo "=== pkg dir ==="
-          ls -la "$work/pkg"
+          echo "=== are the crt dlls in System32? ==="
+          ls -la /c/Windows/System32/msvcp140.dll /c/Windows/System32/vcruntime140.dll /c/Windows/System32/vcruntime140_1.dll /c/Windows/System32/ucrtbase.dll 2>&1
+          echo "=== powershell start-process: the real loader error ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
+            \$p = Start-Process -FilePath '$win' -ArgumentList 'v.parquet' -NoNewWindow -Wait -PassThru
+            Write-Host ('EXITCODE=' + \$p.ExitCode)
+          " 2>&1
+          echo "=== powershell: capture the loader error text ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
+            try { \$e = [System.Reflection.Assembly]::LoadFile('$win') } catch { Write-Host ('LOADERR=' + \$_.Exception.Message) }
+          " 2>&1 | head -20
+          echo "=== the linker log ==="
+          cat "$work/link.log" 2>&1 | grep -v LNK4217 | head -30
