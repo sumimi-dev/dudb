@@ -19,14 +19,19 @@ jobs:
           #include <stdio.h>
           int main(void){ printf("hello from exe\n"); return 0; }
           CEOF
-          cl.exe /nologo /MD main.c /Fe:main_md.exe
-          ls -la main_md.exe
-          echo "=== dumpbin dependents ==="
-          dumpbin.exe /dependents main_md.exe
-          echo "=== run /MD exe from git bash (absolute path) ==="
-          "$RUNNER_TEMP/main_md.exe"; echo "EXIT_MD=$?"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD main.c /Fe:main_md.exe
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MT main.c /Fe:main_mt.exe
+          ls -la main_md.exe main_mt.exe
+          echo "=== dumpbin dependents MD ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents main_md.exe
+          echo "=== dumpbin dependents MT ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /dependents main_mt.exe
+          echo "=== run /MD exe from git bash ==="
+          ./main_md.exe; echo "EXIT_MD=$?"
+          echo "=== run /MT exe from git bash ==="
+          ./main_mt.exe; echo "EXIT_MT=$?"
           echo "=== run /MD exe via cmd.exe ==="
-          cmd.exe /c "main_md.exe"; echo "EXIT_CMD=$?"
+          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "main_md.exe"; echo "EXIT_CMD=$?"
           echo "=== PATH has redist? ==="
           echo "$PATH" | tr ':' '\n' | grep -i -E "redist|ucrt" || echo "NO REDIST ON PATH"
           echo "=== system32 runtime dlls ==="
