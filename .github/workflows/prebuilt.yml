@@ -70,8 +70,16 @@ jobs:
           unknown = [t for t in wanted if t not in runner_for]
           if unknown:
               sys.exit(f"no runner for {unknown}")
+          # **The tools for the architecture** — the developer environment
+          # decides which `cl.exe` is on the PATH, and the ARM64 runner
+          # would otherwise build x64 code under an ARM64 name.
+          arch_for = {
+              "x86_64-pc-windows-msvc": "x64",
+              "aarch64-pc-windows-msvc": "arm64",
+          }
           include = [
-              {"target": t, "os": runner_for[t], "cross": cross_for.get(t, False)}
+              {"target": t, "os": runner_for[t], "cross": cross_for.get(t, False),
+               "arch": arch_for.get(t, "x64")}
               for t in wanted
           ]
           print("matrix=" + json.dumps({"include": include}))
@@ -138,6 +146,8 @@ jobs:
       # and the script merges two libraries with it.
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch }}
 
       # **The LLVM tools** — `llvm-strip` is how the debug information comes
       # out of the Windows archive: MSVC's own tools do not strip an archive,
