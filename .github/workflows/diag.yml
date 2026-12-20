@@ -13,26 +13,18 @@ jobs:
       - name: diag
         shell: bash
         run: |
+          set +e
           set -x
           sed -i "s|^trap 'rm -rf \"\$work\"' EXIT$|true|" scripts/harvest-duckdb.sh
-          ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc || true
+          ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           win="$(cygpath -w "$work/verify.exe")"
-          echo "=== exit code from bash ==="
-          "$work/verify.exe" v.parquet; echo "BASH_EXIT=$?"
-          echo "=== is it a loader error? check the loader's own words ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
-            \$ErrorActionPreference='Continue'
-            try {
-              \$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','$win v.parquet' -NoNewWindow -Wait -PassThru -RedirectStandardError 'C:\Users\RUNNER~1\AppData\Local\Temp\err.txt' -RedirectStandardOutput 'C:\Users\RUNNER~1\AppData\Local\Temp\out.txt'
-              Write-Host ('EXITCODE=' + \$p.ExitCode)
-            } catch { Write-Host ('PSERR=' + \$_.Exception.Message) }
-          " 2>&1
-          cat /c/Users/RUNNER~1/AppData/Local/Temp/err.txt 2>&1 | head -20
-          echo "--- stdout ---"
-          cat /c/Users/RUNNER~1/AppData/Local/Temp/out.txt 2>&1 | head -20
-          echo "=== event log: the application error ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
-            Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 3 -ErrorAction SilentlyContinue |
-              ForEach-Object { Write-Host ('EVT: ' + \$_.Message) }
-          " 2>&1 | head -40
+          echo "=== bash run ==="
+          "$work/verify.exe" v.parquet
+          echo "BASH_EXIT=$?"
+          echo "=== cmd run ==="
+          MSYS2_ARG_CONV_EXCL='*' cmd.exe /c "$win v.parquet"
+          echo "CMD_EXIT=$?"
+          echo "=== event log ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'} -MaxEvents 2 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host ('EVT: ' + \$_.Message) }"
+          echo "=== done ==="
