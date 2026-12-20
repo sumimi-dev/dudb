@@ -173,6 +173,10 @@ to_darwin_archive() {
   # **Only the objects go back in** — the old symbol table is a member like
   # any other, and packing it again would leave the archive with two of
   # them: the linker says "multiple SYMDEF member files found".
+  #
+  # **And the old archive goes first** — `c` means "create it if it is not
+  # there", not "empty it": the members of the old one would stay.
+  rm -f "$archive"
   ( cd "$staging" && "$ar" --format=darwin rcs "$archive" ./*.o )
   after="$(wc -c < "$archive")"
   echo "  the archive is in Apple's format now: $before to $after bytes"
@@ -1183,7 +1187,7 @@ EOF
   if [[ "$target" == *windows* ]]; then
     program="verify.exe"
   fi
-  ( cd "$work" && "$work/$program" "verify.parquet" )
+  ( cd "$work" && ls -la "$program" && "$work/$program" "verify.parquet" )
   echo "the package works"
 }
 
