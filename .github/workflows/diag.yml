@@ -6,6 +6,7 @@ on:
 jobs:
   diag:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: The MSVC tools
@@ -15,26 +16,15 @@ jobs:
         run: |
           set +e
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/w8
-          rm -rf "$work"; mkdir -p "$work/pkg"
-          curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
-          tar xJf "$work/p.tar.xz" -C "$work/pkg"
-          pkgwin="$(cygpath -w "$work/pkg")"
-          cat > "$work/probe.c" <<'CEOF'
-          #include "duckdb.h"
-          #include <stdio.h>
-          int main(void) {
-              duckdb_database db;
-              printf("before open\n"); fflush(stdout);
-              if (duckdb_open(NULL, &db)) { printf("open failed\n"); return 1; }
-              printf("opened\n");
-              return 0;
-          }
-          CEOF
-          srcwin="$(cygpath -w "$work/probe.c")"
-          outI="$(cygpath -w "$work/probeI.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$pkgwin" "$srcwin" "/Fe:$outI" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" rstrtmgr.lib 2>&1 | grep -viE "LNK4217|LNK4098"
-          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
-          echo "=== cdb: full detail ==="
-          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; .ecxr; r; .echo ---; kv; .echo ---; .printf \"EXCEPTION: %s\\n\", @\$exr; .echo ===END===" "$outI" 2>&1 | grep -vE "^ModLoad|^\(|Repository|Extension|Nuget|^$" | tail -40
-          echo "=== done ==="
+          work=/c/Users/RUNNER~1/AppData/Local/Temp/w9
+          rm -rf "$work"; mkdir -p "$work"
+          cd "$work"
+          curl -fsSL --http1.1 -o duckdb.tar.gz "https://github.com/duckdb/duckdb/archive/refs/tags/v2.0.1.tar.gz"
+          tar xzf duckdb.tar.gz
+          mv duckdb-2.0.1 src
+          cd src
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_UNITTESTS=OFF -DBUILD_SHELL=OFF -DBUILD_BENCHMARKS=OFF -DENABLE_SANITIZER=OFF -DEXTENSION_STATIC_BUILD=1 -DSKIP_EXTENSIONS="icu"
+          echo "=== configure done ==="
+          cmake --build build -j"$(nproc)" --target duckdb_static 2>&1 | tail -20
+          echo "=== build done ==="
+          find build -name "duckdb_static.lib" | head
