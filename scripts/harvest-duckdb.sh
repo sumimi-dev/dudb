@@ -639,15 +639,16 @@ trial_link() {
   local source="${1:-$work/probe.c}"
   local program="${2:-$work/probe}"
   local flags=() search=() line dir
-  local lines=()
+  local lines=() whole=()
   [[ ${#link_lines[@]} -gt 0 ]] && lines+=("${link_lines[@]}")
   for line in "${lines[@]}"; do
     case "$line" in
       # **The frameworks** — what the archives need on macOS.
       framework:*) flags+=("-framework" "${line#framework:}") ;;
       *:static) flags+=("-l${line%:static}") ;;
-      # **The whole ones** — they are force-loaded by their path below.
-      *:whole) continue ;;
+      # **The whole ones** — the registration of the statically linked
+      # extensions: nothing references it, so the linker has to be told.
+      *:whole) whole+=("$(archive_name "${line%:whole}")") ;;
       *) flags+=("-l$line") ;;
     esac
   done
@@ -668,19 +669,38 @@ trial_link() {
     [[ -d "$dir" ]] || continue
     search+=("-L$dir")
   done
+  # **The archives that go in whole** — the linker is told about them by
+  # their path, because nothing references them.
+  local load=()
+  for name in "${whole[@]}"; do
+    if [[ "$target" == *apple* ]]; then
+      load+=("-Wl,-force_load,$pkg/$name")
+    else
+      load+=(-Wl,--whole-archive "$pkg/$name" -Wl,--no-whole-archive)
+    fi
+  done
   # **The C++ runtime** — the DuckDB in there is C++.
   if [[ "$target" == *apple* ]]; then
     cc "$source" -I"$pkg" -o "$program" \
       "${search[@]}" \
-      "-Wl,-force_load,$pkg/$final_name" \
-      "-Wl,-force_load,$pkg/$loader_name" \
+      "${load[@]}" \
       "${flags[@]}" -lc++ 2> "$work/link.log"
   else
     cc "$source" -I"$pkg" -o "$program" \
       "${search[@]}" \
-      -Wl,--whole-archive "$pkg/$final_name" -Wl,--no-whole-archive \
-      -Wl,--whole-archive "$pkg/$loader_name" -Wl,--no-whole-archive \
+      "${load[@]}" \
       "${flags[@]}" -lstdc++ -lm -lpthread -ldl 2> "$work/link.log"
+  fi
+}
+
+# **The file name of an archive in the package** — the link line says the
+# name, the file has the platform's shape.
+archive_name() {
+  local name="$1"
+  if [[ "$target" == *windows* ]]; then
+    echo "$name.lib"
+  else
+    echo "lib$name.a"
   fi
 }
 
