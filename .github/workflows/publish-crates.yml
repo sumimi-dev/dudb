@@ -1,0 +1,78 @@
+name: publish-crates
+
+# The crate on crates.io.
+#
+# **The key**: the repository's Settings → Secrets → `CARGO_REGISTRY_TOKEN`
+# (a crates.io token). Without it this step is skipped, and the release
+# (the binaries) goes on — one release does not need both.
+#
+# **A separate workflow** — the crate and the binaries are two different
+# things, and a crate that did not make it should not take the binaries
+# with it.
+#
+# Triggered by:
+#   a tag        push `v*` and it publishes (the ordinary way)
+#   by hand      to publish later
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_CRATE_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # **The version has to match the tag** — the two are one thing.
+      - name: The tag has to match the version
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "${GITHUB_REF#refs/tags/}" = "$GITHUB_REF" ]; then
+            echo "this run was not started by a tag, so there is nothing to compare"
+            exit 0
+          fi
+          tag=${GITHUB_REF#refs/tags/v}
+          if [ "$version" != "$tag" ]; then
+            echo "the tag is $tag, but Cargo.toml says $version"
+            exit 1
+          fi
+
+      # **A version that is already there is not published again** — crates.io
+      # blocks the default curl user agent (403), so it brings its own.
+      - name: Is this version already on crates.io?
+        id: published
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          status=$(curl -s -o /dev/null -w "%{http_code}" -A 'dudb-ci (https://github.com/sumimi-dev/dudb)' \
+            "https://crates.io/api/v1/crates/dudb/$version")
+          if [ "$status" = "200" ]; then
+            echo "already=true" >> $GITHUB_OUTPUT
+            echo "dudb $version is already on crates.io"
+          else
+            echo "already=false" >> $GITHUB_OUTPUT
+          fi
+
+      # **Without a token there is nothing to do** — crates.io does not take
+      # the runner's identity for this crate, so the publish is skipped
+      # rather than failed.
+      - name: Publish the crate
+        if: steps.published.outputs.already != 'true' && env.HAS_CRATE_TOKEN == 'true'
+        run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+      - name: Say that there was no token
+        if: steps.published.outputs.already != 'true' && env.HAS_CRATE_TOKEN != 'true'
+        run: |
+          echo "::notice::the repository has no CARGO_REGISTRY_TOKEN — the crate was not published"

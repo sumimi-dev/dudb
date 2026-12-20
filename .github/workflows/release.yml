@@ -3,12 +3,11 @@
 #   1. bump the version in Cargo.toml
 #   2. git tag v0.1.0 && git push origin v0.1.0
 #
-# This workflow then publishes the crate to crates.io, builds the binaries for
-# the three platforms, and puts them in a GitHub release.
+# This workflow then builds the binaries for the four platforms and puts them
+# in a GitHub release.
 #
-# The crate is published with the CARGO_REGISTRY_TOKEN secret. If the
-# repository is set up for trusted publishing on crates.io instead, drop the
-# token and the publish step will use OIDC.
+# **The crate is published by another workflow** (`publish-crates.yml`) — the
+# crate and the binaries are two different things.
 name: Release
 
 on:
@@ -18,64 +17,11 @@ on:
 
 permissions:
   contents: write
-  # **The crate goes to crates.io with the runner's identity** — the token
-  # is not in the repository's secrets any more, and crates.io's trusted
-  # publishing is what replaces it.
-  id-token: write
 
 env:
   CRATE_NAME: dudb
 
 jobs:
-  crate:
-    name: Publish to crates.io
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: The tag has to match the version
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if [ "${GITHUB_REF#refs/tags/}" = "$GITHUB_REF" ]; then
-            echo "this run was not started by a tag, so there is nothing to compare"
-            exit 0
-          fi
-          tag=${GITHUB_REF#refs/tags/v}
-          if [ "$version" != "$tag" ]; then
-            echo "the tag is $tag, but Cargo.toml says $version"
-            exit 1
-          fi
-
-      - name: Is this version already on crates.io?
-        id: published
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          status=$(curl -s -o /dev/null -w "%{http_code}" -H "User-Agent: release-ci" \
-            "https://crates.io/api/v1/crates/${{ env.CRATE_NAME }}/$version")
-          if [ "$status" = "200" ]; then
-            echo "already=true" >> $GITHUB_OUTPUT
-            echo "${{ env.CRATE_NAME }} $version is already on crates.io"
-          else
-            echo "already=false" >> $GITHUB_OUTPUT
-          fi
-
-      # **No token** — an empty one is worse than none: cargo says "please
-      # provide a non-empty token" and stops. With none at all, the runner's
-      # identity is used (crates.io's trusted publishing).
-      #
-      # **It does not stop the release** — the crate and the binaries are two
-      # different things, and a crate that did not make it should not take
-      # the binaries with it.
-      - name: Publish the crate
-        if: steps.published.outputs.already != 'true'
-        continue-on-error: true
-        run: cargo publish --locked
-
   binaries:
     name: The binary for ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
