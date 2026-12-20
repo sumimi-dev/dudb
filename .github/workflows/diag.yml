@@ -15,13 +15,32 @@ jobs:
         run: |
           set +e
           set -x
-          work=/c/Users/RUNNER~1/AppData/Local/Temp/w4
+          work=/c/Users/RUNNER~1/AppData/Local/Temp/w5
           rm -rf "$work"; mkdir -p "$work/pkg"
           curl -fsSL --http1.1 -o "$work/p.tar.xz" "https://github.com/sumimi-dev/dudb/releases/download/duckdb-2.0.1/duckdb-2.0.1-x86_64-pc-windows-msvc.tar.xz"
           tar xJf "$work/p.tar.xz" -C "$work/pkg"
           pkgwin="$(cygpath -w "$work/pkg")"
-          echo "=== the exported symbols of duckdb_static.lib ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /exports "$pkgwin\\duckdb_static.lib" 2>&1 | grep -iE "duckdb_open|duckdb_connect|__imp|ordinal" | head -20
-          echo "=== what does duckdb.h say about the API macro? ==="
-          grep -n "DUCKDB_API\|__declspec\|DUCKDB_STATIC_BUILD\|DUCK_BUILD_LIBRARY\|dllimport\|dllexport" "$work/pkg/duckdb.h" | head -30
+          cat > "$work/probe.c" <<'CEOF'
+          #include "duckdb.h"
+          #include <stdio.h>
+          int main(void) {
+              duckdb_database db; duckdb_connection con; duckdb_result r;
+              if (duckdb_open(0, &db)) { printf("open failed\n"); return 1; }
+              if (duckdb_connect(db, &con)) { printf("connect failed\n"); return 2; }
+              if (duckdb_query(con, "SELECT 1", &r)) { printf("query failed\n"); return 3; }
+              printf("probe ok: %lld\n", (long long)duckdb_value_int64(&r, 0, 0));
+              return 0;
+          }
+          CEOF
+          srcwin="$(cygpath -w "$work/probe.c")"
+          echo "=== G: WITH -DDUCKDB_STATIC_BUILD ==="
+          outG="$(cygpath -w "$work/probeG.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD /DDUCKDB_STATIC_BUILD "/I$pkgwin" "$srcwin" "/Fe:$outG" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probeG.exe" 2>&1
+          "$work/probeG.exe"; echo "G_EXIT=$?"
+          echo "=== H: WITHOUT it (the script's way) ==="
+          outH="$(cygpath -w "$work/probeH.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outH" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib" 2>&1 | grep -viE "LNK4217|LNK4098"
+          ls -la "$work/probeH.exe" 2>&1
+          "$work/probeH.exe"; echo "H_EXIT=$?"
           echo "=== done ==="
