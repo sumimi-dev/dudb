@@ -1,0 +1,32 @@
+name: diag
+on:
+  push:
+    branches: [diag/win127]
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: windows-latest
+    steps:
+      - name: diag
+        shell: bash
+        run: |
+          set -x
+          cd "$RUNNER_TEMP"
+          cat > main.c <<'CEOF'
+          #include <stdio.h>
+          int main(void){ printf("hello from exe\n"); return 0; }
+          CEOF
+          echo "=== compile /MD ==="
+          cl.exe /nologo /MD main.c /Fe:main_md.exe
+          ls -la main_md.exe
+          echo "=== dumpbin dependents ==="
+          dumpbin.exe /dependents main_md.exe
+          echo "=== run /MD exe from git bash (absolute path) ==="
+          "$RUNNER_TEMP/main_md.exe"; echo "EXIT_MD=$?"
+          echo "=== PATH has redist? ==="
+          echo "$PATH" | tr ':' '\n' | grep -i -E "redist|ucrt" || echo "NO REDIST ON PATH"
+          echo "=== system32 runtime dlls ==="
+          ls -la /c/Windows/System32/vcruntime140.dll /c/Windows/System32/msvcp140.dll /c/Windows/System32/ucrtbase.dll 2>&1
+          echo "=== exit code semantics: a command that does not exist ==="
+          /c/Windows/System32/this_does_not_exist_xyz.exe; echo "EXIT_NOTFOUND=$?"
+          echo "=== end ==="
