@@ -138,48 +138,6 @@ strip_library() {
   echo "  the debug information is gone: $before to $after bytes"
 }
 
-# **The archive in the format the platform's linker reads.**
-#
-# **On macOS that is the format Apple's `ar` writes**, and the one Linux's
-# `ar` does not: the member that holds the long names is read as if it were
-# an object file ("archive member '//' not a mach-o file"), and rustc
-# refuses the archive outright ("unknown cpu architecture" — it parses the
-# members to work out the dependencies).
-#
-# **LLVM's archiver writes it** (`--format=darwin`) ✓ — so the archive is
-# unpacked and packed again ✓, which is two commands ✓ and no code ✓.
-to_darwin_archive() {
-  local archive="$1"
-  local ar=""
-  local dir
-  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
-    if [[ -x "$dir/llvm-ar" ]]; then
-      ar="$dir/llvm-ar"
-      break
-    fi
-  done
-  if [[ -z "$ar" ]]; then
-    echo "  there is no llvm-ar here — the archive stays in GNU's format"
-    return 0
-  fi
-  local staging="$work/darwin"
-  local before after
-  before="$(wc -c < "$archive")"
-  rm -rf "$staging"
-  mkdir -p "$staging"
-  # **Unpack and pack again** — the members keep their names ✓ (the long
-  # ones among them ✓) and the symbol table is written by the archiver ✓.
-  ( cd "$staging" && ar x "$archive" )
-  # **The old symbol table goes** — unpacking brings it out as a file (it is
-  # a member like any other ✓), and packing it again would leave the
-  # archive with two of them: the linker says "multiple SYMDEF member files
-  # found" ✓.
-  rm -f "$staging"/__.SYMDEF "$staging"/'/' 2>/dev/null || true
-  ( cd "$staging" && "$ar" --format=darwin rcs "$archive" ./* )
-  after="$(wc -c < "$archive")"
-  echo "  the archive is in Apple's format now: $before to $after bytes"
-}
-
 # **One archive** — the pieces are unpacked and put back under names that
 # cannot collide: `ar -r` replaces a member that is already in the archive,
 # and two archives can have a member with the same name.
@@ -1235,11 +1193,6 @@ if [[ "$mode" == "cmake" ]]; then
   # **The debug information** — it is not wanted in a release.
   strip_library "$pkg/$final_name"
 
-  # **The format the platform's linker reads.**
-  if [[ "$target" == *apple* ]]; then
-    to_darwin_archive "$pkg/$final_name"
-  fi
-
   # **How to link** — the loader first (the linker drops what nothing asks
   # for, and nothing asks for the registration), then the library, then what
   # the library needs after it.
@@ -1341,6 +1294,14 @@ setup_cross() {
   if [[ -n "$ar" ]]; then
     # **Only the underscored spelling** — bash cannot export a name with a
     # dash in it, and the `cc` crate looks the underscored one up.
+    #
+    # **And this is what makes the archive readable on a Mac**: LLVM's
+    # archiver writes the format the members are in — the members are
+    # Mach-O, so the archive is in Apple's format (the long names are
+    # `#1/<length>` in the member header, and the symbol table is
+    # `__.SYMDEF`). GNU's archiver would write GNU's format, and Apple's
+    # linker and rustc both refuse that ("archive member '//' not a
+    # mach-o file", "unknown cpu architecture").
     export "AR_${underscored}=$ar"
   else
     echo "  there is no llvm-ar here — the archive will be in GNU's format"
@@ -1415,11 +1376,6 @@ cp "$outdir/$registration_name" "$pkg/$registration_name"
 
 # **The debug information** — it is not wanted in a release.
 strip_library "$pkg/$final_name"
-
-# **The format the platform's linker reads.**
-if [[ "$target" == *apple* ]]; then
-  to_darwin_archive "$pkg/$final_name"
-fi
 
 # **How to link** — the registration first (it is the whole archive), then
 # the library.
