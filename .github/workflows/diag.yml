@@ -18,9 +18,7 @@ jobs:
           sed -i "s|^trap 'rm -rf \"\$work\"' EXIT$|true|" scripts/harvest-duckdb.sh
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
-          win="$(cygpath -w "$work/verify.exe")"
-          echo "=== does a plain probe program with the same lib run? ==="
-          # the script's own probe.c (no parquet, no httpfs) -- link it ourselves
+          pkgwin="$(cygpath -w "$work/pkg")"
           cat > "$work/probe.c" <<'CEOF'
           #include "duckdb.h"
           #include <stdio.h>
@@ -34,11 +32,23 @@ jobs:
               return 0;
           }
           CEOF
-          pkgwin="$(cygpath -w "$work/pkg")"
           srcwin="$(cygpath -w "$work/probe.c")"
-          outwin="$(cygpath -w "$work/probe.exe")"
-          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outwin" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
-          echo "=== run probe ==="
-          "$work/probe.exe"
-          echo "PROBE_EXIT=$?"
+          echo "=== A: /MD (what the script does) ==="
+          outA="$(cygpath -w "$work/probeA.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outA" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
+          "$work/probeA.exe"; echo "A_EXIT=$?"
+          echo "=== B: /MT (static CRT) ==="
+          outB="$(cygpath -w "$work/probeB.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MT "/I$pkgwin" "$srcwin" "/Fe:$outB" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
+          "$work/probeB.exe"; echo "B_EXIT=$?"
+          echo "=== C: /MD but with the OLD msvc (14.29) that vswhere picked ==="
+          old="/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Tools/MSVC/14.29.30133/bin/HostX64/x64"
+          oldwin="$(cygpath -w "$old")"
+          outC="$(cygpath -w "$work/probeC.exe")"
+          MSYS2_ARG_CONV_EXCL='*' "$oldwin/cl.exe" /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outC" /link "/LIBPATH:$pkgwin" "/WHOLEARCHIVE:$pkgwin\\duckdb_static_extension_autoregister.lib" "$pkgwin\\duckdb_static.lib"
+          "$work/probeC.exe"; echo "C_EXIT=$?"
+          echo "=== D: no /WHOLEARCHIVE on the autoregister ==="
+          outD="$(cygpath -w "$work/probeD.exe")"
+          MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /MD "/I$pkgwin" "$srcwin" "/Fe:$outD" /link "/LIBPATH:$pkgwin" "$pkgwin\\duckdb_static.lib"
+          "$work/probeD.exe"; echo "D_EXIT=$?"
           echo "=== done ==="
