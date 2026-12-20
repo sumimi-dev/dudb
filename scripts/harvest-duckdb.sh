@@ -825,6 +825,10 @@ find_shared_providers() {
 # common part, and nothing says so ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ the linker says it ⇒ ⇒ ⇒.
 link_trial() {
   local round missing providers archive
+  # **The program to link** — the caller may bring its own (the verify
+  # mode has one that does more than ask for one).
+  local source="${1:-$work/probe.c}"
+  local program="${2:-$work/probe}"
   cat > "$work/probe.c" <<'EOF'
 #include "duckdb.h"
 
@@ -842,7 +846,7 @@ int main(void) {
 }
 EOF
   for round in 1 2 3 4 5; do
-    if trial_link; then
+    if trial_link "$source" "$program"; then
       echo "  the package links on its own"
       return 0
     fi
