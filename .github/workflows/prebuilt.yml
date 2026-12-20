@@ -52,18 +52,17 @@ jobs:
           runner_for = {
               "x86_64-unknown-linux-gnu": "ubuntu-latest",
               "aarch64-unknown-linux-gnu": "ubuntu-24.04-arm",
-              # **The Apple targets are cross-built here, with zig** — the
-              # macOS runners are scarce (one waited thirteen hours for one)
-              # and zig carries the macOS headers and its own libc++.
-              "aarch64-apple-darwin": "ubuntu-latest",
-              "x86_64-apple-darwin": "ubuntu-latest",
+              # **The Apple targets are built on a Mac** — the archive of a
+              # cross build is in GNU's format, and Apple's linker and
+              # rustc both refuse it ("multiple SYMDEF member files", "unknown
+              # cpu architecture"). `macos-latest` builds both: the arm64 one
+              # natively, the x86_64 one with the x86_64 SDK.
+              "aarch64-apple-darwin": "macos-latest",
+              "x86_64-apple-darwin": "macos-latest",
               "x86_64-pc-windows-msvc": "windows-latest",
               "aarch64-pc-windows-msvc": "windows-11-arm",
           }
-          cross_for = {
-              "aarch64-apple-darwin": True,
-              "x86_64-apple-darwin": True,
-          }
+          cross_for = {}
           wanted = [t for t in sys.argv[1].split(",") if t] or list(runner_for)
           unknown = [t for t in wanted if t not in runner_for]
           if unknown:
