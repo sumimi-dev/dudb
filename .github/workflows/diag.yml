@@ -19,16 +19,14 @@ jobs:
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
           win="$(cygpath -w "$work/verify.exe")"
-          echo "=== the exe: imports from the CRT ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /imports "$win" | grep -A3 -E "MSVCP140|VCRUNTIME140" | head -40
-          echo "=== the newer CRT in the redist dir ==="
-          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /exports "/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC143.CRT/MSVCP140.dll" | head -5
-          echo "=== try with the redist CRT on the PATH ==="
-          export PATH="/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Redist/MSVC/14.52.37025/x64/Microsoft.VC143.CRT:$PATH"
-          "$work/verify.exe" v.parquet
-          echo "WITH_REDIST_EXIT=$?"
-          echo "=== the System32 msvcp140 version ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "Get-Item 'C:\Windows\System32\msvcp140.dll' | ForEach-Object { \$_.VersionInfo | Format-List FileVersion,ProductVersion }"
-          echo "=== the redist msvcp140 version ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "Get-Item 'C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Redist\MSVC\14.52.37025\x64\Microsoft.VC143.CRT\msvcp140.dll' | ForEach-Object { \$_.VersionInfo | Format-List FileVersion,ProductVersion }"
+          echo "=== every imported function that comes from the CRT ==="
+          MSYS2_ARG_CONV_EXCL='*' dumpbin.exe /imports "$win" | sed -n '/MSVCP140.dll/,/^$/p' | head -60
+          echo "=== the stack buffer overrun code: 0xC0000409 ==="
+          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
+            \$p = Start-Process -FilePath '$win' -ArgumentList 'v.parquet' -NoNewWindow -Wait -PassThru
+            Write-Host ('EXITCODE_HEX=0x' + ('{0:X8}' -f \$p.ExitCode))
+          "
+          echo "=== does a plain duckdb probe link and run? (the simple probe.c) ==="
+          echo "=== check the msvcp140 in the redist dir actually exists ==="
+          ls -la "/c/Program Files/Microsoft Visual Studio/18/Enterprise/VC/Redist/MSVC/14.52.37025/x64/" 2>&1 | head
           echo "=== done ==="
