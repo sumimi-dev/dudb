@@ -18,20 +18,8 @@ jobs:
           sed -i "s|^trap 'rm -rf \"\$work\"' EXIT$|true|" scripts/harvest-duckdb.sh
           ./scripts/harvest-duckdb.sh out verify x86_64-pc-windows-msvc
           work=$(ls -dt /c/Users/RUNNER~1/AppData/Local/Temp/tmp.* 2>/dev/null | head -1)
-          pkgwin="$(cygpath -w "$work/pkg")"
-          echo "=== members of the merged lib (windows path) ==="
-          MSYS2_ARG_CONV_EXCL='*' lib.exe -NOLOGO -LIST "$pkgwin\\duckdb_static.lib" 2>&1 | head -15
-          echo "=== is there a cdb / windbg? ==="
-          ls -la "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" 2>&1
-          echo "=== enable WER local dumps and run ==="
-          MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -Command "
-            New-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps' -Force | Out-Null
-            New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\verify.exe' -Name DumpFolder -Value 'C:\Users\RUNNER~1\AppData\Local\Temp\dumps' -PropertyType String -Force | Out-Null
-            New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\verify.exe' -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
-            Write-Host 'WERS on'
-          " 2>&1
-          echo "=== run and look for a dump ==="
-          "$work/verify.exe" v.parquet
-          echo "RUN_EXIT=$?"
-          ls -la /c/Users/RUNNER~1/AppData/Local/Temp/dumps 2>&1
+          win="$(cygpath -w "$work/verify.exe")"
+          cdb="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
+          echo "=== cdb run ==="
+          MSYS2_ARG_CONV_EXCL='*' "$cdb" -o -c ".symfix; .reload; g; .echo ===STOP===; k; lm; .echo ===END===" "$win" v.parquet 2>&1 | tail -80
           echo "=== done ==="
