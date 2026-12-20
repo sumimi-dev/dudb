@@ -1312,8 +1312,9 @@ fi
 # **It is the link that has to be told** — `--gc-sections` — and the product
 # is the one that links this library.
 #
-# **MSVC has its own way** — `/Gy` puts every function in its own section,
-# and its linker prunes by default (`/OPT:REF`).
+# **MSVC prunes by default** (`/OPT:REF`) ⇒ ⇒ ⇒ so the library must not be
+# built with `/Gy` (every function in a section of its own) ⇒ ⇒ ⇒ or the
+# catalog is dropped with it.
 #
 # **No debug information** — `-g0` says it plainly. zig's clang emits it by
 # default, and the archive of the amalgamation then is 1.9 GB (the package
@@ -1325,18 +1326,24 @@ fi
 # instead, and the archive carries the ones we chose.
 case "$target" in
   *windows*)
-    # **MSVC's own way** — `/Gy` puts every function in its own section
-    # (the same thing `-ffunction-sections` does for GCC), and its linker
-    # prunes by default (`/OPT:REF`). MSVC emits no debug information
-    # unless it is asked to, so there is nothing to turn off here.
+    # **No `/Gy`** — it puts every function in a section of its own, and
+    # MSVC's linker prunes by default (`/OPT:REF`) ⇒ ⇒ ⇒ so a function
+    # nothing references is dropped ⇒ ⇒ ⇒ and DuckDB's catalog is one of
+    # those (nothing asks for it by name; the transaction manager only uses
+    # it) ⇒ ⇒ ⇒ and the database says "DuckTransactionManager should only
+    # be created together with a DuckCatalog" ⇒ ⇒ ⇒ (and, with the pruning
+    # turned off instead, the static initializer crashes).
+    #
+    # **The library that `duckdb` compiles itself has no `/Gy` either** ⇒ ⇒ ⇒
+    # and that one works ⇒ ⇒ ⇒ so the archive has to be built the same way.
+    #
     # **/std:c++17** — DuckDB uses `std::string_view`, and MSVC's default
     # is C++14.
     #
-    # **/bigobj** — every function in a section of its own (`/Gy`) means the
-    # amalgamation's object file has more sections than the format allows:
-    # "number of sections exceeded object file format limit".
-    export CFLAGS="${CFLAGS:-} /Gy /bigobj /std:c++17 /pathmap:$(win_path "$repo")=."
-    export CXXFLAGS="${CXXFLAGS:-} /Gy /bigobj /std:c++17 /pathmap:$(win_path "$repo")=."
+    # **MSVC emits no debug information** unless it is asked to, so there is
+    # nothing to turn off here.
+    export CFLAGS="${CFLAGS:-} /std:c++17 /pathmap:$(win_path "$repo")=."
+    export CXXFLAGS="${CXXFLAGS:-} /std:c++17 /pathmap:$(win_path "$repo")=."
     ;;
   *)
     export CFLAGS="${CFLAGS:-} -ffunction-sections -fdata-sections -g0 -ffile-prefix-map=$repo=."
