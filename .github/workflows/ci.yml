@@ -153,7 +153,9 @@ jobs:
   package:
     name: the package (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # **The checklist takes longer than the old C probe** — the Rust probe
+    # compiles the DuckDB crate and links a hundred-megabyte archive.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
