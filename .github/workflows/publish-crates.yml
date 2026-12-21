@@ -67,6 +67,13 @@ jobs:
             echo "already=false" >> $GITHUB_OUTPUT
           fi
 
+      # **What the runner gives us** — the names only (the values are
+      # secrets): the OIDC request is what cargo exchanges for a token.
+      - name: What the runner gives us
+        run: |
+          cargo --version
+          env | cut -d= -f1 | grep -iE "token|oidc" || echo "no token in the environment"
+
       # **No token** — the runner's identity is the credential (crates.io's
       # trusted publishing) ⇒ ⇒ ⇒ so the environment variable is not set at
       # all ⇒ ⇒ ⇒ an empty one would make cargo stop ⇒ ⇒ ⇒.
