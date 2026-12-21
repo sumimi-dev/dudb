@@ -1401,19 +1401,26 @@ check_package() {
   return 0
 }
 
-# **A package, checked** — from the tarball. The target is in the file name.
+# **A package, checked** — from the tarball. The target is in the file name,
+# unless the caller knows it: the published one is downloaded under a name of
+# its own.
 #
 #   scripts/harvest-duckdb.sh out check <tarball>
 check_tarball() {
   local tarball="$1"
+  local want="${2:-}"
   if [[ ! -f "$tarball" ]]; then
     echo "there is no package at $tarball" >&2
     exit 1
   fi
-  # **The target** — the file name says it: duckdb-<version>-<target>.tar.xz
-  local name
-  name="$(basename "$tarball")"
-  target="$(echo "$name" | sed -E 's/^duckdb-[0-9]+\.[0-9]+\.[0-9]+-//; s/-?httpfs\.tar\.xz$//; s/\.tar\.xz$//')"
+  if [[ -n "$want" ]]; then
+    target="$want"
+  else
+    # **The target** — the file name says it: duckdb-<version>-<target>.tar.xz
+    local name
+    name="$(basename "$tarball")"
+    target="$(echo "$name" | sed -E 's/^duckdb-[0-9]+\.[0-9]+\.[0-9]+-//; s/-?httpfs\.tar\.xz$//; s/\.tar\.xz$//')"
+  fi
   cross=0
   local native="no"
   if [[ "$target" != "$host" ]]; then
@@ -1447,7 +1454,7 @@ verify_package() {
   curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 900 \
     -o "$file" "$url"
 
-  check_tarball "$file"
+  check_tarball "$file" "$want"
 }
 
 if [[ "$mode" == "verify" ]]; then
