@@ -1485,9 +1485,5 @@ if [[ "$target" == *windows* ]]; then
   link_lines+=("rstrtmgr")
 fi
 
-# **What is inside** — the extensions that are compiled in. **No parquet**:
-# DuckDB 2.0's core reads and writes Parquet (the product's Windows build
-# has no parquet extension at all and still writes a Parquet file, byte for
-# byte the same one), so the extension is the same code twice.
-features=("core_functions" "json")
+features=("core_functions" "parquet" "json")
 write_package "$header"

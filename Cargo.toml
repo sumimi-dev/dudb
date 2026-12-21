@@ -32,6 +32,7 @@ clap = { version = "4", features = ["derive"] }
 # dudb's users do.
 duckdb = { version = "1", default-features = false, features = [
     "bundled",
+    "parquet",
     "json",
 ] }
 # Lua drives the data generator (pqt gen) and the query linter's rules.
