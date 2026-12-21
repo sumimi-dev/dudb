@@ -47,6 +47,29 @@ jobs:
           RUSTFLAGS: -C link-arg=-Wl,--gc-sections --remap-path-prefix=$CARGO_HOME/registry=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/src
         run: cargo test --all
 
+  # **The same tests on Windows** — a platform is not covered by another one
+  # running the same suite, and Windows is where the paths, the line endings
+  # and the extension list are their own. (macOS is run on the machine that
+  # builds it: the macOS runners are scarce, and the release cross-builds
+  # them.)
+  windows:
+    name: the tests (windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # **The MSVC tools** — the C compiler and the linker.
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: The test
+        shell: bash
+        run: cargo test --all
+
   # **The macOS binary, cross-built** — the release builds it that way (the
   # macOS runners are scarce: one waited thirteen hours for one), so the CI
   # has to build it that way too. A Linux box with zig does it.
@@ -114,7 +137,7 @@ jobs:
   package:
     name: the package (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -138,3 +161,15 @@ jobs:
       - name: The package
         shell: bash
         run: ./scripts/harvest-duckdb.sh out verify ${{ matrix.target }}
+
+      # **The same package, linked from Rust** — the product's side. The C
+      # program above is not it: rustc puts a static library inside its own
+      # archive unless it is told not to, so the link is not the same one.
+      # This is the side that was never checked.
+      - name: The package, linked from Rust
+        shell: bash
+        # **Windows is still open** — the product's Windows link rules are
+        # being worked out (mneme#433). Until they hold, this step shows what
+        # it finds without blocking the job.
+        continue-on-error: ${{ runner.os == 'Windows' }}
+        run: ./scripts/harvest-duckdb.sh out verify-rust ${{ matrix.target }}

@@ -1,0 +1,24 @@
+[package]
+name = "dudb-package-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Links a published DuckDB package the way a product does, and checks what is inside it."
+
+[[bin]]
+name = "package-probe"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+
+# **The DuckDB crate, without `bundled`** — the library comes from the package
+# in `DUCKDB_LIB_DIR`, which is what a product links.
+#
+# **The version is the one the package was built from** (1.20001.0 is DuckDB
+# 2.0.1): the bindings and the library have to be the same DuckDB.
+duckdb = { version = "=1.20001.0", default-features = false }
+
+# **Its own workspace** — the probe is a tool beside the crate, not a member
+# of it: `cargo test` and `cargo publish` at the root do not build it.
+[workspace]
