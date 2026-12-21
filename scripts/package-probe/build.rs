@@ -24,6 +24,17 @@ fn main() {
 
     println!("cargo:rustc-env=PROBE_PACKAGE_DIR={}", dir.display());
     println!("cargo:rustc-link-search=native={}", dir.display());
+    // **What this build script sees** — the directory and the library in it.
+    println!(
+        "cargo:warning=the package directory: {} (the library is there: {})",
+        dir.display(),
+        dir.join(if cfg!(target_os = "windows") {
+            "duckdb_static.lib"
+        } else {
+            "libduckdb_static.a"
+        })
+        .is_file()
+    );
 
     let link_file = dir.join("link.txt");
     println!("cargo:rerun-if-changed={}", link_file.display());
