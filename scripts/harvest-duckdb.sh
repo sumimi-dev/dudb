@@ -1375,12 +1375,10 @@ check_package() {
   # away first, so that a Parquet file that appears says the extension is in
   # the library and not that it was fetched.
   echo "--- the Rust probe"
+  # **The path as it is** — Git Bash turns a POSIX path into a Windows one
+  # for the native program it starts, and a path it has already turned does
+  # not survive that.
   local probe_dir="$dir"
-  if [[ "$target" == *windows* ]]; then
-    # **A Windows path** — the build script runs as a Windows program, and
-    # it does not know what a POSIX path is.
-    probe_dir="$(win_path "$dir")"
-  fi
   if DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
       cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
         --target-dir "$work/probe-target" > "$work/probe.log" 2>&1; then
