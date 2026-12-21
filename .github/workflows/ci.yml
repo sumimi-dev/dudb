@@ -172,10 +172,10 @@ jobs:
           - target: aarch64-pc-windows-msvc
             os: windows-11-arm
             arch: arm64
-          # **The httpfs one** — DuckDB's own build, with the extension
-          # inside; a different build, so a different package to check.
-          - target: x86_64-unknown-linux-gnu-httpfs
-            os: ubuntu-latest
+          # **The httpfs one is not here yet** — it is DuckDB's own build, and
+          # the one that was published has a link line with every name in it
+          # eight times, so it does not link at all. It joins this list when
+          # it is rebuilt with the deduplicated line.
     steps:
       - uses: actions/checkout@v4
 
