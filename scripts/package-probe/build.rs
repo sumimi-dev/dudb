@@ -6,11 +6,10 @@
 //! bundling and all: a package that only a C program can link is not a
 //! package. When the product's rules change, these have to change with them.
 //!
-//! **One difference, on purpose.** The product's build script is a dependency's
-//! build script, and a dependency's `cargo:rustc-link-arg` does not reach the
-//! final link — so `--gc-sections` and `/OPT:NOREF` never get there. This one
-//! is the binary's own build script, where they would; emitting them here would
-//! make the probe link something the product does not.
+//! **And the flag the final link needs on Windows** (`/OPT:NOICF`) is said
+//! here, because this build script belongs to the package that owns the
+//! binary — which is where the product says it too. A dependency's
+//! `cargo:rustc-link-arg` never reaches the binary's link.
 
 use std::path::PathBuf;
 
@@ -56,12 +55,8 @@ fn main() {
             "whole" => whole.push(format!(
                 "cargo:rustc-link-lib=static:+whole-archive,-bundle={name}"
             )),
-            // **Windows: the whole library** — MSVC drops a member that nothing
-            // asks for by name, and DuckDB's catalog is registered by a
-            // constructor nothing names.
-            "static" if os == "windows" => plain.push(format!(
-                "cargo:rustc-link-lib=static:+whole-archive,-bundle={name}"
-            )),
+            // **Windows is linked the ordinary way too** — the product does
+            // that since the fold was found (mneme#433).
             "static" => plain.push(format!("cargo:rustc-link-lib=static:-bundle={name}")),
             _ => plain.push(format!("cargo:rustc-link-lib=dylib={name}")),
         }
@@ -93,6 +88,15 @@ fn main() {
                 println!("cargo:rustc-link-search=native={}", path.display());
             }
         }
+    }
+
+    // **Windows: the fold off** — MSVC folds identical code by default, and
+    // with the prebuilt DuckDB two functions end up at one address and the
+    // process dies in `DBConfig`'s constructor. The product says this from
+    // the build script of the package that owns the binary, and this is such
+    // a package.
+    if os == "windows" {
+        println!("cargo:rustc-link-arg=/OPT:NOICF");
     }
 
     match (os.as_str(), target_env.as_str()) {
