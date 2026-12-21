@@ -1,0 +1,147 @@
+//! What is compiled into this build — and what it can do with nothing to
+//! download.
+//!
+//! **Two things are not the same**: a query that works, and an extension that
+//! is inside the library. DuckDB downloads a missing extension at run time, so
+//! a query that works proves nothing. These tests take the network away first
+//! (no auto-install, no auto-load, an empty extension directory) and only then
+//! ask for Parquet.
+
+use dudb::db;
+use dudb::sql;
+use serde_json::json;
+
+/// **What is compiled into this build.** The `duckdb` crate compiles the
+/// amalgamation with `parquet` and `json` on every platform, so the same three
+/// are expected everywhere — the Windows entry is the one the runner confirms.
+#[cfg(target_os = "windows")]
+const COMPILED_IN: &[&str] = &["core_functions", "json", "parquet"];
+#[cfg(not(target_os = "windows"))]
+const COMPILED_IN: &[&str] = &["core_functions", "json", "parquet"];
+
+/// A directory of this test's own, with nothing in it.
+fn empty_directory(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("dudb-extensions-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the directory is made");
+    dir
+}
+
+fn quoted(path: &std::path::Path) -> String {
+    path.display().to_string().replace('\'', "''")
+}
+
+/// A database that cannot fetch anything: nothing is installed for it, and
+/// nothing is loaded for it, except what is compiled into the library.
+fn offline(name: &str) -> (duckdb::Connection, std::path::PathBuf) {
+    let dir = empty_directory(name);
+    let extensions = dir.join("extensions");
+    std::fs::create_dir_all(&extensions).expect("the extension directory is made");
+
+    let connection = db::open(None).expect("the database opens");
+    connection
+        .execute_batch(&format!(
+            "SET autoinstall_known_extensions=false;\
+             SET autoload_known_extensions=false;\
+             SET extension_directory='{}';",
+            quoted(&extensions)
+        ))
+        .expect("the settings are set");
+    (connection, dir)
+}
+
+#[test]
+fn parquet_works_with_nothing_to_download() {
+    let (connection, dir) = offline("parquet");
+    let file = dir.join("offline.parquet");
+
+    connection
+        .execute_batch(&format!(
+            "COPY (SELECT 42 AS answer) TO '{}' (FORMAT PARQUET)",
+            quoted(&file)
+        ))
+        .expect("the parquet write works without a network");
+
+    let (table, _) = sql::run(
+        &connection,
+        &format!("SELECT answer FROM read_parquet('{}')", quoted(&file)),
+        None,
+    )
+    .expect("the parquet read works without a network");
+    assert_eq!(table.rows[0][0], json!(42));
+}
+
+#[test]
+fn an_extension_that_is_not_compiled_in_cannot_be_loaded() {
+    // **This is what makes the test above mean anything**: if this one could
+    // be fetched, so could Parquet.
+    let (connection, _) = offline("no-fetch");
+    let error = connection
+        .execute_batch("LOAD httpfs")
+        .expect_err("an extension that is not there cannot be loaded");
+    assert!(
+        error.to_string().to_lowercase().contains("httpfs"),
+        "the error names the extension: {error}"
+    );
+}
+
+#[test]
+fn the_extensions_that_are_compiled_in() {
+    let (connection, _) = offline("inventory");
+    let (table, _) = sql::run(
+        &connection,
+        "SELECT extension_name FROM duckdb_extensions() \
+         WHERE install_mode = 'STATICALLY_LINKED' ORDER BY extension_name",
+        None,
+    )
+    .expect("the query runs");
+    let names: Vec<String> = table
+        .rows
+        .iter()
+        .map(|row| row[0].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(names, COMPILED_IN);
+}
+
+#[test]
+fn the_compiled_in_extensions_are_loaded() {
+    let (connection, _) = offline("loaded");
+    let (table, _) = sql::run(
+        &connection,
+        "SELECT extension_name FROM duckdb_extensions() \
+         WHERE install_mode = 'STATICALLY_LINKED' AND loaded ORDER BY extension_name",
+        None,
+    )
+    .expect("the query runs");
+    let names: Vec<String> = table
+        .rows
+        .iter()
+        .map(|row| row[0].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(names, COMPILED_IN);
+}
+
+#[test]
+fn nothing_is_installed_from_a_repository() {
+    // The extension directory is empty, so nothing can be there — the ones
+    // this machine has downloaded before are not in this session.
+    let (connection, _) = offline("nothing-installed");
+    let (table, _) = sql::run(
+        &connection,
+        "SELECT count(*) FROM duckdb_extensions() WHERE installed",
+        None,
+    )
+    .expect("the query runs");
+    assert_eq!(table.rows[0][0], json!(COMPILED_IN.len()));
+}
+
+#[test]
+fn the_duckdb_this_is_built_on_is_version_two() {
+    let connection = db::open(None).expect("the database opens");
+    let (table, _) = sql::run(&connection, "SELECT version()", None).expect("the query runs");
+    let version = table.rows[0][0].as_str().unwrap_or_default().to_string();
+    assert!(
+        version.starts_with("v2."),
+        "the product is built on DuckDB 2: {version}"
+    );
+}

@@ -1195,13 +1195,9 @@ mkdir -p "$pkg"
 
 echo "compiling DuckDB $version for $target — this is the slow part"
 
-# **The published package, checked on this machine** — the one that was
-# published, taken from the release: it links on its own, it runs, the
-# Parquet extension is inside it, and the extension that is not inside it
-# can be downloaded.
-#
-#   scripts/harvest-duckdb.sh out verify <target>
-verify_package() {
+# **The published package, taken from the release** — into `$pkg`, which is
+# where both ways of checking it find it.
+fetch_published_package() {
   local want="$1"
   local url="https://github.com/sumimi-dev/dudb/releases/download/duckdb-$version/duckdb-$version-$want.tar.xz"
   local file="$work/package.tar.xz"
@@ -1217,6 +1213,17 @@ verify_package() {
 
   # **What the package says it needs.**
   read_link_txt "$pkg"
+}
+
+# **The published package, checked on this machine** — the one that was
+# published, taken from the release: it links on its own, it runs, the
+# Parquet extension is inside it, and the extension that is not inside it
+# can be downloaded.
+#
+#   scripts/harvest-duckdb.sh out verify <target>
+verify_package() {
+  local want="$1"
+  fetch_published_package "$want"
 
   # **The program** — it writes a Parquet file, reads it back, and downloads
   # the extension that is not inside.
@@ -1291,10 +1298,34 @@ EOF
   echo "the package works"
 }
 
+# **The same package, linked from Rust** — the way a product links it. A C
+# program is not the product's side: rustc puts a static library inside its
+# own archive unless it is told not to, and the link line is not the same
+# one. This one also takes the network away, so that a Parquet file that
+# appears says the extension is in the library and not that it was fetched.
+#
+#   scripts/harvest-duckdb.sh out verify-rust <target>
+verify_rust_package() {
+  local want="$1"
+  fetch_published_package "$want"
+
+  echo "linking the package from Rust"
+  DUCKDB_LIB_DIR="$pkg" DUCKDB_STATIC=1 \
+    cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
+      --target-dir "$work/probe-target"
+}
+
 if [[ "$mode" == "verify" ]]; then
   target="${3:-$target}"
   echo "the target: $target (the host is $host)"
   verify_package "$target"
+  exit 0
+fi
+
+if [[ "$mode" == "verify-rust" ]]; then
+  target="${3:-$target}"
+  echo "the target: $target (the host is $host)"
+  verify_rust_package "$target"
   exit 0
 fi
 
