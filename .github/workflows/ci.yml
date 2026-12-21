@@ -66,8 +66,9 @@ jobs:
       # **The MSVC tools** — the C compiler and the linker.
       - uses: ilammy/msvc-dev-cmd@v1
 
+      # **Not bash** — Git Bash puts its own `/usr/bin` first, and `link.exe`
+      # then resolves to GNU's `link`, which is not the linker.
       - name: The test
-        shell: bash
         run: cargo test --all
 
   # **The macOS binary, cross-built** — the release builds it that way (the
@@ -168,8 +169,4 @@ jobs:
       # This is the side that was never checked.
       - name: The package, linked from Rust
         shell: bash
-        # **Windows is still open** — the product's Windows link rules are
-        # being worked out (mneme#433). Until they hold, this step shows what
-        # it finds without blocking the job.
-        continue-on-error: ${{ runner.os == 'Windows' }}
         run: ./scripts/harvest-duckdb.sh out verify-rust ${{ matrix.target }}
