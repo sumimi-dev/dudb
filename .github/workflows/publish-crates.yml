@@ -31,6 +31,15 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # **At the job level** — a job's `permissions` replaces the workflow's
+    # block, it does not merge with it ⇒ ⇒ ⇒ so the one that matters is
+    # here ⇒ ⇒ ⇒.
+    permissions:
+      contents: read
+      # **The OIDC token** — the runner asks GitHub for one with this
+      # permission ⇒ ⇒ ⇒ and the action below exchanges it for a
+      # short-lived crates.io token ⇒ ⇒ ⇒.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -67,16 +76,14 @@ jobs:
             echo "already=false" >> $GITHUB_OUTPUT
           fi
 
-      # **What the runner gives us** — the names only (the values are
-      # secrets): the OIDC request is what cargo exchanges for a token.
-      - name: What the runner gives us
-        run: |
-          cargo --version
-          env | cut -d= -f1 | grep -iE "token|oidc" || echo "no token in the environment"
+      # **The credential** — cargo does not speak OIDC itself ⇒ ⇒ ⇒ the
+      # action exchanges the runner's identity for a short-lived crates.io
+      # token ⇒ ⇒ ⇒ and that token is what cargo takes ⇒ ⇒ ⇒.
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
 
-      # **No token** — the runner's identity is the credential (crates.io's
-      # trusted publishing) ⇒ ⇒ ⇒ so the environment variable is not set at
-      # all ⇒ ⇒ ⇒ an empty one would make cargo stop ⇒ ⇒ ⇒.
       - name: Publish the crate
         if: steps.published.outputs.already != 'true'
         run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
