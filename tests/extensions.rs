@@ -13,9 +13,16 @@ use serde_json::json;
 
 /// **What is compiled into this build.** The `duckdb` crate compiles the
 /// amalgamation with `parquet` and `json` on every platform, so the same three
-/// are expected everywhere — the Windows entry is the one the runner confirms.
+/// are expected everywhere.
+///
+/// **Measured on the runners**, not guessed: the Windows runner (x86_64 and
+/// arm64) and the Linux runners all list these three as `STATICALLY_LINKED`
+/// and loaded, and nothing else. The Windows entries are written out
+/// separately because they were measured separately — a platform's list is
+/// that platform's own, and a change in one is not a change in the other.
 #[cfg(target_os = "windows")]
 const COMPILED_IN: &[&str] = &["core_functions", "json", "parquet"];
+/// The same three, on the other platforms — measured there too.
 #[cfg(not(target_os = "windows"))]
 const COMPILED_IN: &[&str] = &["core_functions", "json", "parquet"];
 
