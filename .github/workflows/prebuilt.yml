@@ -70,16 +70,8 @@ jobs:
           unknown = [t for t in wanted if t not in runner_for]
           if unknown:
               sys.exit(f"no runner for {unknown}")
-          # **The tools for the architecture** — the developer environment
-          # decides which `cl.exe` is on the PATH, and the ARM64 runner
-          # would otherwise build x64 code under an ARM64 name.
-          arch_for = {
-              "x86_64-pc-windows-msvc": "x64",
-              "aarch64-pc-windows-msvc": "arm64",
-          }
           include = [
-              {"target": t, "os": runner_for[t], "cross": cross_for.get(t, False),
-               "arch": arch_for.get(t, "x64")}
+              {"target": t, "os": runner_for[t], "cross": cross_for.get(t, False)}
               for t in wanted
           ]
           print("matrix=" + json.dumps({"include": include}))
@@ -146,8 +138,6 @@ jobs:
       # and the script merges two libraries with it.
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
-        with:
-          arch: ${{ matrix.arch }}
 
       # **The LLVM tools** — `llvm-strip` is how the debug information comes
       # out of the Windows archive: MSVC's own tools do not strip an archive,
@@ -191,7 +181,12 @@ jobs:
 
       # **bash** — the default shell on a Windows runner is PowerShell, and
       # the script is a shell script.
-      - name: Compile DuckDB and package it
+      #
+      # **The checklist runs inside the script** — the files, the C probe
+      # (links and runs), and the Rust probe (a product's side: links and
+      # runs, with nothing to download). A package that does not pass it
+      # never becomes an artifact, so it is never published.
+      - name: Compile DuckDB, package it, and check it
         shell: bash
         env:
           DUCKDB_BUILD_MODE: ${{ inputs.mode || 'cc' }}
