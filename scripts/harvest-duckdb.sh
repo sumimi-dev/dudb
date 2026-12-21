@@ -334,6 +334,15 @@ write_package() {
   tar cJf "$package" -C "$pkg" .
   echo "packaged $package:"
   ls -la "$pkg" | sed 's/^/  /'
+
+  # **The checklist** — a package that does not pass it is not published, and
+  # a product does not have to test it again.
+  local native="no"
+  if [[ "$target" == "$host" ]]; then
+    native="yes"
+  fi
+  echo "checking the package"
+  check_package "$pkg" "$native"
 }
 
 # **DuckDB's own build** — the one that can have httpfs inside.
@@ -1195,38 +1204,10 @@ mkdir -p "$pkg"
 
 echo "compiling DuckDB $version for $target — this is the slow part"
 
-# **The published package, taken from the release** — into `$pkg`, which is
-# where both ways of checking it find it.
-fetch_published_package() {
-  local want="$1"
-  local url="https://github.com/sumimi-dev/dudb/releases/download/duckdb-$version/duckdb-$version-$want.tar.xz"
-  local file="$work/package.tar.xz"
-
-  echo "taking the package: $url"
-  curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 900 \
-    -o "$file" "$url"
-  rm -rf "$pkg"
-  mkdir -p "$pkg"
-  tar xJf "$file" -C "$pkg"
-  echo "the package is here:"
-  ls -la "$pkg"
-
-  # **What the package says it needs.**
-  read_link_txt "$pkg"
-}
-
-# **The published package, checked on this machine** — the one that was
-# published, taken from the release: it links on its own, it runs, the
-# Parquet extension is inside it, and the extension that is not inside it
-# can be downloaded.
-#
-#   scripts/harvest-duckdb.sh out verify <target>
-verify_package() {
-  local want="$1"
-  fetch_published_package "$want"
-
-  # **The program** — it writes a Parquet file, reads it back, and downloads
-  # the extension that is not inside.
+# **The C probe** — the program that links the package on its own: it writes
+# a Parquet file, reads it back, and downloads the extension that is not
+# inside it.
+write_c_probe() {
   cat > "$work/verify.c" <<'EOF'
 #include "duckdb.h"
 #include <stdio.h>
@@ -1281,38 +1262,192 @@ int main(int argc, char **argv) {
     return 0;
 }
 EOF
+}
 
-  echo "linking it on its own"
-  if [[ "$target" == *windows* ]]; then
-    link_trial_msvc "$work/verify.c" "$work/verify.exe"
+# **The checklist** — what a package has to pass before it is published, and
+# before a product may trust it.
+#
+# The steps, and what each one proves:
+#
+#   1. **the package is whole** — every file a product needs is there
+#   2. **the C probe links** — the package says what it needs, and that is enough
+#   3. **the C probe runs** — it writes a Parquet file and reads it back
+#   4. **the Rust probe links** — the product's side: rustc's link is not the C one
+#   5. **the Rust probe runs** — with nothing to download, so what works is inside
+#
+# **Steps 3 to 5 need the machine of the target** — a package built for another
+# platform can be looked at here, not run here.
+check_package() {
+  local dir="$1"
+  local native="$2"
+  local failed=0
+  local notes=()
+
+  pass() { printf '  ok   %s\n' "$1"; notes+=("ok   $1"); }
+  fail() { printf '  FAIL %s\n' "$1" >&2; notes+=("FAIL $1"); failed=$((failed + 1)); }
+  skip() { printf '  --   %s\n' "$1"; notes+=("--   $1"); }
+
+  echo "=== the checklist"
+
+  # **1. the package is whole**
+  local missing=() file
+  for file in version.txt features.txt link.txt link-search.txt duckdb.h; do
+    [[ -f "$dir/$file" ]] || missing+=("$file")
+  done
+  local library="$dir/$(archive_name duckdb_static)"
+  [[ -f "$library" ]] || missing+=("$(basename "$library")")
+  if [[ ${#missing[@]} -eq 0 ]]; then
+    pass "the package has every file a product needs"
   else
-    link_trial "$work/verify.c" "$work/verify"
+    fail "the package is missing: ${missing[*]}"
   fi
 
-  echo "running it"
+  # **What is in it** — the analysis, not only the verdict.
+  echo "--- what is in it"
+  if [[ -f "$dir/version.txt" ]]; then
+    echo "  the DuckDB version: $(tr -d '\r\n' < "$dir/version.txt")"
+  fi
+  if [[ -f "$dir/features.txt" ]]; then
+    echo "  the extensions it says: $(tr '\n' ' ' < "$dir/features.txt")"
+  fi
+  if [[ -f "$library" ]]; then
+    echo "  the library: $(du -h "$library" | cut -f1)  ($(basename "$library"))"
+  fi
+  if [[ -d "$dir/deps" ]]; then
+    echo "  the libraries that travel with it: $(ls "$dir/deps" | wc -l | tr -d ' ')"
+  fi
+  if [[ -f "$dir/link.txt" ]]; then
+    sed 's/^/  what it says to link: /' "$dir/link.txt"
+  fi
+
+  # **What the package says it needs.**
+  read_link_txt "$dir"
+
+  if [[ "$native" != "yes" ]]; then
+    # **A package for another platform** — it can be looked at here, not
+    # linked or run. The same command on a machine of that platform does
+    # the rest.
+    skip "the C probe links and runs — this machine is $host and the target is $target"
+    skip "the Rust probe links and runs — this machine is $host and the target is $target"
+    echo "  ⇒ run this command on a machine of $target for the rest of the checklist"
+    echo "=== the summary"
+    for line in "${notes[@]}"; do echo "  $line"; done
+    if [[ $failed -gt 0 ]]; then
+      echo "  $failed step(s) failed" >&2
+      return 1
+    fi
+    echo "  what could be checked here passed"
+    return 0
+  fi
+
+  # **2. the C probe links**
+  write_c_probe
+  echo "--- the C probe"
+  if [[ "$target" == *windows* ]]; then
+    if link_trial_msvc "$work/verify.c" "$work/verify.exe"; then
+      pass "the C probe links on its own"
+    else
+      fail "the C probe does not link"
+    fi
+  else
+    if link_trial "$work/verify.c" "$work/verify"; then
+      pass "the C probe links on its own"
+    else
+      fail "the C probe does not link"
+    fi
+  fi
+
+  # **3. the C probe runs**
   local program="verify"
   if [[ "$target" == *windows* ]]; then
     program="verify.exe"
   fi
-  ( cd "$work" && ls -la "$program" && "$work/$program" "verify.parquet" )
-  echo "the package works"
+  if ( cd "$work" && "$work/$program" "verify.parquet" > "$work/verify.log" 2>&1 ); then
+    pass "the C probe writes a Parquet file and reads it back"
+  else
+    fail "the C probe does not run"
+    sed 's/^/    /' "$work/verify.log" | tail -20 >&2
+  fi
+
+  # **4 and 5. the Rust probe** — the product's side. A C program is not it:
+  # rustc puts a static library inside its own archive unless it is told not
+  # to, so the link is not the same one. And the probe takes the network
+  # away first, so that a Parquet file that appears says the extension is in
+  # the library and not that it was fetched.
+  echo "--- the Rust probe"
+  local probe_dir="$dir"
+  if [[ "$target" == *windows* ]]; then
+    # **A Windows path** — the build script runs as a Windows program, and
+    # it does not know what a POSIX path is.
+    probe_dir="$(win_path "$dir")"
+  fi
+  if DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
+      cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
+        --target-dir "$work/probe-target" > "$work/probe.log" 2>&1; then
+    pass "a Rust program links the package the way a product does, and runs"
+    sed 's/^/    /' "$work/probe.log" | tail -4
+  else
+    fail "the Rust probe does not work"
+    sed 's/^/    /' "$work/probe.log" | tail -20 >&2
+  fi
+
+  echo "=== the summary"
+  for line in "${notes[@]}"; do echo "  $line"; done
+  if [[ $failed -gt 0 ]]; then
+    echo "  $failed step(s) failed" >&2
+    return 1
+  fi
+  echo "  everything passed"
+  return 0
 }
 
-# **The same package, linked from Rust** — the way a product links it. A C
-# program is not the product's side: rustc puts a static library inside its
-# own archive unless it is told not to, and the link line is not the same
-# one. This one also takes the network away, so that a Parquet file that
-# appears says the extension is in the library and not that it was fetched.
+# **A package, checked** — from the tarball. The target is in the file name.
 #
-#   scripts/harvest-duckdb.sh out verify-rust <target>
-verify_rust_package() {
-  local want="$1"
-  fetch_published_package "$want"
+#   scripts/harvest-duckdb.sh out check <tarball>
+check_tarball() {
+  local tarball="$1"
+  if [[ ! -f "$tarball" ]]; then
+    echo "there is no package at $tarball" >&2
+    exit 1
+  fi
+  # **The target** — the file name says it: duckdb-<version>-<target>.tar.xz
+  local name
+  name="$(basename "$tarball")"
+  target="$(echo "$name" | sed -E 's/^duckdb-[0-9]+\.[0-9]+\.[0-9]+-//; s/-?httpfs\.tar\.xz$//; s/\.tar\.xz$//')"
+  cross=0
+  local native="no"
+  if [[ "$target" != "$host" ]]; then
+    cross=1
+  else
+    native="yes"
+  fi
+  echo "the target: $target (the host is $host)"
 
-  echo "linking the package from Rust"
-  DUCKDB_LIB_DIR="$pkg" DUCKDB_STATIC=1 \
-    cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
-      --target-dir "$work/probe-target"
+  rm -rf "$pkg"
+  mkdir -p "$pkg"
+  tar xJf "$tarball" -C "$pkg"
+  echo "the package is here:"
+  ls -la "$pkg" | sed 's/^/  /'
+
+  check_package "$pkg" "$native"
+}
+
+# **The published package, checked on this machine** — the one that was
+# published, taken from the release: it links on its own, it runs, the
+# Parquet extension is inside it, and the extension that is not inside it
+# can be downloaded.
+#
+#   scripts/harvest-duckdb.sh out verify <target>
+verify_package() {
+  local want="$1"
+  local url="https://github.com/sumimi-dev/dudb/releases/download/duckdb-$version/duckdb-$version-$want.tar.xz"
+  local file="$work/package.tar.xz"
+
+  echo "taking the package: $url"
+  curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 900 \
+    -o "$file" "$url"
+
+  check_tarball "$file"
 }
 
 if [[ "$mode" == "verify" ]]; then
@@ -1322,10 +1457,8 @@ if [[ "$mode" == "verify" ]]; then
   exit 0
 fi
 
-if [[ "$mode" == "verify-rust" ]]; then
-  target="${3:-$target}"
-  echo "the target: $target (the host is $host)"
-  verify_rust_package "$target"
+if [[ "$mode" == "check" ]]; then
+  check_tarball "${3:?the package to check}"
   exit 0
 fi
 
