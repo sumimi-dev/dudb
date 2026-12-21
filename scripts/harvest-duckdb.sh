@@ -119,6 +119,9 @@ strip_library() {
       # **LLVM's strip** — MSVC's own tools do not strip an archive.
       local tool=""
       local dir
+      # **Its own** — a loop variable is the caller's variable until the
+      # function returns, and the caller may be using the name.
+      local dir
       for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
         if [[ -x "$dir/llvm-strip.exe" ]]; then
           tool="$dir/llvm-strip.exe"
@@ -151,6 +154,9 @@ strip_library() {
 to_darwin_archive() {
   local archive="$1"
   local ar=""
+  local dir
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
   local dir
   for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
     if [[ -x "$dir/llvm-ar" ]]; then
@@ -258,10 +264,16 @@ library_dirs() {
   local dir
   printf '%s\n' "$OPENSSL_ROOT/lib" "$CURL_ROOT/lib" \
     /usr/lib /usr/lib64 /usr/local/lib /opt/homebrew/lib
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in /usr/lib/*-linux-gnu /opt/homebrew/opt/*/lib; do
     printf '%s\n' "$dir"
   done
   if [[ ${#extra_dirs[@]} -gt 0 ]]; then
+    # **Its own** — a loop variable is the caller's variable until the
+    # function returns, and the caller may be using the name.
+    local dir
     for dir in "${extra_dirs[@]}"; do
       printf '%s\n' "$dir"
     done
@@ -291,6 +303,9 @@ static_archive_path() {
       dirs=($(library_dirs))
       ;;
   esac
+  local dir
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
   local dir
   for dir in "${dirs[@]}"; do
     if [[ -f "$dir/lib${lib}.a" ]]; then
@@ -677,6 +692,9 @@ collect_deps() {
   # them too: the same directories, the same version.
   local search
   search="$(echo "$flags" | tr ' ' '\n' | sed -n 's|^-L||p')"
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in $search; do
     if [[ -d "$dir" ]]; then
       link_search+=("$dir")
@@ -716,6 +734,9 @@ collect_deps() {
       # closure this route is trying not to carry, and the trial link
       # below says whether anything wants it at all.
       found=""
+      # **Its own** — a loop variable is the caller's variable until the
+      # function returns, and the caller may be using the name.
+      local dir
       for dir in $(library_dirs); do
         if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" ]]; then
           add_search_dir "$dir"
@@ -791,6 +812,9 @@ trial_link() {
   done
   local dirs=("$pkg" "$pkg/deps")
   [[ ${#link_search[@]} -gt 0 ]] && dirs+=("${link_search[@]}")
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in "${dirs[@]}" $(library_dirs); do
     # **Only the ones that are there** — the linker warns about the others.
     [[ -d "$dir" ]] || continue
@@ -875,6 +899,9 @@ link_trial_msvc() {
     dirs+=("${link_search[@]}")
   fi
   local path_args=()
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in "${dirs[@]}"; do
     [[ -d "$dir" ]] || continue
     path_args+=("/LIBPATH:$(win_path "$dir")")
@@ -907,6 +934,9 @@ link_trial_msvc() {
 find_providers() {
   local missing="$1"
   local archive dir
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in $(library_dirs); do
     for archive in "$dir"/*.a; do
       [[ -f "$archive" ]] || continue
@@ -948,6 +978,9 @@ dynamic_symbols() {
 find_shared_providers() {
   local missing="$1"
   local dir lib symbols
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in $(library_dirs); do
     for lib in "$dir"/lib*.so "$dir"/lib*.dylib; do
       [[ -f "$lib" ]] || continue
@@ -1138,6 +1171,9 @@ if [[ "$target" == *windows* ]]; then
     MSVC="$("$vswhere" -latest -products '*' -find "VC/Tools/MSVC/*/bin/Host*/$msvc_arch" 2>/dev/null | head -1)"
   fi
   if [[ -z "$MSVC" ]]; then
+    # **Its own** — a loop variable is the caller's variable until the
+    # function returns, and the caller may be using the name.
+    local dir
     for dir in $(echo "$PATH" | tr ':' '\n'); do
       if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
         MSVC="$dir"
@@ -1278,7 +1314,10 @@ EOF
 # **Steps 3 to 5 need the machine of the target** — a package built for another
 # platform can be looked at here, not run here.
 check_package() {
-  local dir="$1"
+  # **Its own name** — a function called below loops over directories under
+  # the name `dir`, and a loop variable is the caller's variable until the
+  # function returns.
+  local package_dir="$1"
   local native="$2"
   local failed=0
   local notes=()
@@ -1292,9 +1331,9 @@ check_package() {
   # **1. the package is whole**
   local missing=() file
   for file in version.txt features.txt link.txt link-search.txt duckdb.h; do
-    [[ -f "$dir/$file" ]] || missing+=("$file")
+    [[ -f "$package_dir/$file" ]] || missing+=("$file")
   done
-  local library="$dir/$(archive_name duckdb_static)"
+  local library="$package_dir/$(archive_name duckdb_static)"
   [[ -f "$library" ]] || missing+=("$(basename "$library")")
   if [[ ${#missing[@]} -eq 0 ]]; then
     pass "the package has every file a product needs"
@@ -1304,24 +1343,24 @@ check_package() {
 
   # **What is in it** — the analysis, not only the verdict.
   echo "--- what is in it"
-  if [[ -f "$dir/version.txt" ]]; then
-    echo "  the DuckDB version: $(tr -d '\r\n' < "$dir/version.txt")"
+  if [[ -f "$package_dir/version.txt" ]]; then
+    echo "  the DuckDB version: $(tr -d '\r\n' < "$package_dir/version.txt")"
   fi
-  if [[ -f "$dir/features.txt" ]]; then
-    echo "  the extensions it says: $(tr '\n' ' ' < "$dir/features.txt")"
+  if [[ -f "$package_dir/features.txt" ]]; then
+    echo "  the extensions it says: $(tr '\n' ' ' < "$package_dir/features.txt")"
   fi
   if [[ -f "$library" ]]; then
     echo "  the library: $(du -h "$library" | cut -f1)  ($(basename "$library"))"
   fi
-  if [[ -d "$dir/deps" ]]; then
-    echo "  the libraries that travel with it: $(ls "$dir/deps" | wc -l | tr -d ' ')"
+  if [[ -d "$package_dir/deps" ]]; then
+    echo "  the libraries that travel with it: $(ls "$package_dir/deps" | wc -l | tr -d ' ')"
   fi
-  if [[ -f "$dir/link.txt" ]]; then
-    sed 's/^/  what it says to link: /' "$dir/link.txt"
+  if [[ -f "$package_dir/link.txt" ]]; then
+    sed 's/^/  what it says to link: /' "$package_dir/link.txt"
   fi
 
   # **What the package says it needs.**
-  read_link_txt "$dir"
+  read_link_txt "$package_dir"
 
   if [[ "$native" != "yes" ]]; then
     # **A package for another platform** — it can be looked at here, not
@@ -1378,7 +1417,7 @@ check_package() {
   # **The path as it is** — Git Bash turns a POSIX path into a Windows one
   # for the native program it starts, and a path it has already turned does
   # not survive that.
-  local probe_dir="$dir"
+  local probe_dir="$package_dir"
   echo "    the package directory: $probe_dir"
   ls "$probe_dir" | sed 's/^/      /'
   if DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
@@ -1620,6 +1659,9 @@ setup_cross() {
   # holds the long names ("multiple SYMDEF member files"). LLVM writes the
   # format Apple's linker wants.
   local ar=""
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns, and the caller may be using the name.
+  local dir
   for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
     if [[ -x "$dir/llvm-ar" ]]; then
       ar="$dir/llvm-ar"
