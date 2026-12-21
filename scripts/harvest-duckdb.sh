@@ -91,6 +91,11 @@ static_all=0
 # told about.
 link_search=()
 
+# **The flags the link needs on top** — the architecture of the target, when
+# it is not the machine's own (a Mac can build for the other architecture of
+# its own platform, and Rosetta runs it).
+link_extra=()
+
 # **The archives that travel with the package** — the TLS libraries.
 deps=""
 
@@ -331,8 +336,14 @@ write_package() {
 
   # **What to link** — one line per library: the name, and `:static` when the
   # archive that travels with the package is the one to use.
+  #
+  # **Each one once** — the resolver adds a name again when it finds it a
+  # second time, and a line that is there twice is a library linked twice:
+  # rustc refuses to change the modifiers of a library it already has
+  # ("overriding linking modifiers from command line is not supported"), so
+  # the package does not link at all.
   if [[ ${#link_lines[@]} -gt 0 ]]; then
-    printf '%s\n' "${link_lines[@]}" > "$pkg/link.txt"
+    printf '%s\n' "${link_lines[@]}" | awk '!seen[$0]++' > "$pkg/link.txt"
   fi
   # **Where to look** — the directories the product's link has to be told
   # about: the one the archives that travel with the package are in (that
@@ -352,12 +363,8 @@ write_package() {
 
   # **The checklist** — a package that does not pass it is not published, and
   # a product does not have to test it again.
-  local native="no"
-  if [[ "$target" == "$host" ]]; then
-    native="yes"
-  fi
   echo "checking the package"
-  check_package "$pkg" "$native"
+  check_package "$pkg"
 }
 
 # **DuckDB's own build** — the one that can have httpfs inside.
@@ -775,7 +782,11 @@ add_dep() {
   name="$(basename "$archive" .a | sed 's/^lib//')"
   cp "$archive" "$deps/"
   chmod u+w "$deps/$(basename "$archive")"
-  link_lines+=("${name}:static")
+  # **Not again** — a name that is on the line is on it.
+  case " ${link_lines[*]} " in
+    *" ${name}:static "*) ;;
+    *) link_lines+=("${name}:static") ;;
+  esac
   echo "  $name — the linker wanted it"
 }
 
@@ -833,11 +844,13 @@ trial_link() {
   # **The C++ runtime** — the DuckDB in there is C++.
   if [[ "$target" == *apple* ]]; then
     cc "$source" -I"$pkg" -o "$program" \
+      "${link_extra[@]+"${link_extra[@]}"}" \
       "${search[@]}" \
       "${load[@]}" \
       "${flags[@]}" -lc++ 2> "$work/link.log"
   else
     cc "$source" -I"$pkg" -o "$program" \
+      "${link_extra[@]+"${link_extra[@]}"}" \
       "${search[@]}" \
       "${load[@]}" \
       "${flags[@]}" -lstdc++ -lm -lpthread -ldl 2> "$work/link.log"
@@ -1082,7 +1095,11 @@ EOF
       case " $static_libs " in
         *" $name "*) continue ;;
       esac
-      link_lines+=("$name")
+      # **Not again** — a name that is on the line is on it.
+      case " ${link_lines[*]} " in
+        *" $name "*) ;;
+        *) link_lines+=("$name") ;;
+      esac
       add_search_dir "$(dirname "$lib")"
       added=$((added + 1))
       echo "  $name — the platform's own"
@@ -1318,9 +1335,23 @@ check_package() {
   # the name `dir`, and a loop variable is the caller's variable until the
   # function returns.
   local package_dir="$1"
-  local native="$2"
   local failed=0
   local notes=()
+
+  # **The machine** — what this machine can build and run: the target's own
+  # triple, or the other architecture of the same platform on a Mac (Rosetta
+  # runs it), or nothing.
+  local machine="none"
+  local arch_flags=() runner=""
+  if [[ "$target" == "$host" ]]; then
+    machine="machine"
+  elif [[ "${target#*-}" == "${host#*-}" && "$target" == *apple-darwin ]]; then
+    machine="rosetta"
+    case "$target" in
+      x86_64-apple-darwin) arch_flags=(-arch x86_64); runner="arch -x86_64" ;;
+      aarch64-apple-darwin) arch_flags=(-arch arm64) ;;
+    esac
+  fi
 
   pass() { printf '  ok   %s\n' "$1"; notes+=("ok   $1"); }
   fail() { printf '  FAIL %s\n' "$1" >&2; notes+=("FAIL $1"); failed=$((failed + 1)); }
@@ -1362,7 +1393,7 @@ check_package() {
   # **What the package says it needs.**
   read_link_txt "$package_dir"
 
-  if [[ "$native" != "yes" ]]; then
+  if [[ "$machine" == "none" ]]; then
     # **A package for another platform** — it can be looked at here, not
     # linked or run. The same command on a machine of that platform does
     # the rest.
@@ -1382,6 +1413,9 @@ check_package() {
   # **2. the C probe links**
   write_c_probe
   echo "--- the C probe"
+  # **The architecture** — the other one of this platform, when the machine
+  # has both (Rosetta runs the x86_64 one on an ARM64 Mac).
+  link_extra=("${arch_flags[@]+"${arch_flags[@]}"}")
   if [[ "$target" == *windows* ]]; then
     if link_trial_msvc "$work/verify.c" "$work/verify.exe"; then
       pass "the C probe links on its own"
@@ -1401,7 +1435,7 @@ check_package() {
   if [[ "$target" == *windows* ]]; then
     program="verify.exe"
   fi
-  if ( cd "$work" && "$work/$program" "verify.parquet" > "$work/verify.log" 2>&1 ); then
+  if ( cd "$work" && $runner "$work/$program" "verify.parquet" > "$work/verify.log" 2>&1 ); then
     pass "the C probe writes a Parquet file and reads it back"
   else
     fail "the C probe does not run"
@@ -1420,9 +1454,15 @@ check_package() {
   local probe_dir="$package_dir"
   echo "    the package directory: $probe_dir"
   ls "$probe_dir" | sed 's/^/      /'
+  # **The target's own triple** — the program has to be built for the
+  # package's architecture, not the machine's.
+  local probe_target=()
+  if [[ "$machine" == "rosetta" ]]; then
+    probe_target=(--target "$target")
+  fi
   if DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
       cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
-        --target-dir "$work/probe-target" > "$work/probe.log" 2>&1; then
+        "${probe_target[@]+"${probe_target[@]}"}" --target-dir "$work/probe-target" > "$work/probe.log" 2>&1; then
     pass "a Rust program links the package the way a product does, and runs"
     sed 's/^/    /' "$work/probe.log" | tail -4
   else
@@ -1453,7 +1493,8 @@ check_tarball() {
     exit 1
   fi
   if [[ -n "$want" ]]; then
-    target="$want"
+    # **The httpfs variant** — the name carries a suffix the target does not.
+    target="${want%-httpfs}"
   else
     # **The target** — the file name says it: duckdb-<version>-<target>.tar.xz
     local name
@@ -1461,11 +1502,8 @@ check_tarball() {
     target="$(echo "$name" | sed -E 's/^duckdb-[0-9]+\.[0-9]+\.[0-9]+-//; s/-?httpfs\.tar\.xz$//; s/\.tar\.xz$//')"
   fi
   cross=0
-  local native="no"
   if [[ "$target" != "$host" ]]; then
     cross=1
-  else
-    native="yes"
   fi
   echo "the target: $target (the host is $host)"
 
@@ -1475,7 +1513,7 @@ check_tarball() {
   echo "the package is here:"
   ls -la "$pkg" | sed 's/^/  /'
 
-  check_package "$pkg" "$native"
+  check_package "$pkg"
 }
 
 # **The published package, checked on this machine** — the one that was

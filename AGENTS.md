@@ -47,7 +47,10 @@ for one), so their checklist runs on a Mac, with the same command.
 |---|---|---|
 | Linux x86_64 / arm64 | CI (`ubuntu-latest`, `ubuntu-24.04-arm`) | the whole checklist |
 | Windows x86_64 / arm64 | CI (`windows-latest`, `windows-11-arm`) | the whole checklist |
-| macOS arm64 / x86_64 | a Mac | the whole checklist (the build itself is cross-built on Linux) |
+| macOS arm64 / x86_64 | a Mac | the whole checklist — **both architectures**: a Mac builds for the other one of its own platform and Rosetta runs it (the build itself is cross-built on Linux, so that machine can only look at the package) |
+
+**The command is the same everywhere** — the target comes from the package's
+name, and the machine works out what it can do with it.
 
 **The rule about the product**: a product does not have to test the package
 again. The Rust probe links it the way a product does, with the same rules, and
@@ -67,6 +70,10 @@ drift apart.
 - **The extension list is the library's own answer.** The probe compares what
   the package says (`features.txt`) with what the library says is compiled into
   it (`duckdb_extensions()`), and fails when they differ.
+- **A library that is on the link line twice is a library linked twice.** rustc
+  refuses to change the modifiers of a library it already has ("overriding
+  linking modifiers from command line is not supported"), so a `link.txt` with
+  a name in it twice does not link at all. The checklist is what finds that.
 
 ### When a step fails
 
