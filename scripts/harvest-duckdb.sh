@@ -1379,6 +1379,8 @@ check_package() {
   # for the native program it starts, and a path it has already turned does
   # not survive that.
   local probe_dir="$dir"
+  echo "    the package directory: $probe_dir"
+  ls "$probe_dir" | sed 's/^/      /'
   if DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
       cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
         --target-dir "$work/probe-target" > "$work/probe.log" 2>&1; then
