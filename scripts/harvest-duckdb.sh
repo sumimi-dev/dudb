@@ -460,11 +460,26 @@ build_loader() {
   mkdir -p "$obj_dir"
 
   if [[ "$target" == *windows* ]]; then
+    # **The registration's initializer runs after the library's globals** —
+    # MSVC puts the C++ dynamic initializers in `.CRT$XCU`, and the linker
+    # concatenates that section in the order the objects appear on the
+    # command line ⇒ ⇒ ⇒ so the registration (which writes into DuckDB's
+    # global registry) has to come after the library's ⇒ ⇒ ⇒ ⇒
+    # `#pragma init_seg` puts its initializer in a **later** section
+    # (`.CRT$XCW`) ⇒ ⇒ ⇒ and the linker sorts those sections by name ⇒ ⇒ ⇒
+    # so it runs after every `.CRT$XCU` ⇒ ⇒ ⇒ whatever order the archives
+    # are in ⇒ ⇒ ⇒.
+    #
+    # **Forced include** — the pragma has to come before any global object
+    # in that file, and `/FI` puts it at the very top.
+    local init_seg="$work/init_seg.h"
+    printf '#pragma warning(disable: 4075)\n#pragma init_seg(".CRT$XCW")\n' > "$init_seg"
     (
       cd "$obj_dir"
       # **The dash form** — Git Bash turns an argument that starts with a
       # slash into a Windows path.
       MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /c /EHsc /DDUCKDB_STATIC_BUILD \
+        "/FI$(win_path "$init_seg")" \
         "/I$(win_path "$src/src/include")" \
         "$(win_path "$loader_src")" "$(win_path "$autoregister_src")"
     )
@@ -494,6 +509,65 @@ build_loader() {
   c++ -c -O2 -fPIC -DDUCKDB_STATIC_BUILD \
     "$autoregister_src" -o "$obj_dir/autoregister.o"
   ar -rcs "$out_file" "$obj_dir/loader.o" "$obj_dir/autoregister.o"
+}
+
+# **The registration, compiled here (Windows)** — so that its static
+# initializer can be put in a later section ⇒ ⇒ ⇒.
+#
+# DuckDB's own file (`extension/loader/static_extension_autoregister.cpp`) has
+# a global object whose constructor calls `duckdb_register_static_extensions()`
+# ⇒ ⇒ ⇒ and that writes into DuckDB's global registry ⇒ ⇒ ⇒ ⇒ the
+# initializer has to run **after** the library's globals ⇒ ⇒ ⇒.
+#
+# MSVC puts the C++ dynamic initializers in `.CRT$XCU` and the linker
+# concatenates that section in the order the objects appear on the command
+# line ⇒ ⇒ ⇒ ⇒ `#pragma init_seg` puts this one in `.CRT$XCW` ⇒ ⇒ ⇒ and the
+# linker sorts those sections by name ⇒ ⇒ ⇒ so it runs after every
+# `.CRT$XCU` ⇒ ⇒ ⇒ whatever order the archives are in ⇒ ⇒ ⇒.
+#
+# **It is compiled here, not taken from the crate's build** — the crate
+# compiles it too, but without the pragma ⇒ ⇒ ⇒ and the pragma has to come
+# before any global object in that file ⇒ ⇒ ⇒.
+build_registration_windows() {
+  local out_file="$1"
+  local sources=""
+  sources="$(find_newest "$repo/target/duckdb-sources" -name "static_extension_autoregister_rs.cpp")"
+  if [[ -z "$sources" ]]; then
+    sources="$(find_newest "$repo/target/$target/duckdb-sources" -name "static_extension_autoregister_rs.cpp")"
+  fi
+  if [[ -z "$sources" ]]; then
+    echo "the DuckDB sources are not there — the registration cannot be compiled" >&2
+    exit 1
+  fi
+  local root
+  root="$(dirname "$sources")"
+
+  local init_seg="$work/init_seg.h"
+  printf '#pragma warning(disable: 4075)\n#pragma init_seg(".CRT$XCW")\n' > "$init_seg"
+
+  local obj_dir="$work/registration"
+  rm -rf "$obj_dir"
+  mkdir -p "$obj_dir"
+  (
+    cd "$obj_dir"
+    # **The dash form** — Git Bash turns an argument that starts with a
+    # slash into a Windows path.
+    MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /c /MD /EHsc /W0 /DDUCKDB_STATIC_BUILD \
+      "/FI$(win_path "$init_seg")" \
+      "/I$(win_path "$root/duckdb/extension/loader")" \
+      "$(win_path "$sources")"
+  )
+  local obj
+  local objects=()
+  for obj in "$obj_dir"/*.obj; do
+    [[ -f "$obj" ]] || continue
+    objects+=("$(win_path "$obj")")
+  done
+  if [[ ${#objects[@]} -eq 0 ]]; then
+    echo "the registration did not compile" >&2
+    exit 1
+  fi
+  MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO "-OUT:$(win_path "$out_file")" "${objects[@]}"
 }
 
 # **The archive of that name** — the extension's own, or the capability's.
@@ -1462,7 +1536,13 @@ fi
 # the ordinary way ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ what nothing references stays out ⇒ ⇒ ⇒
 # (on Linux there is no `dead_strip` ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ so it matters there).
 cp "$lib" "$pkg/$final_name"
-cp "$outdir/$registration_name" "$pkg/$registration_name"
+if [[ "$target" == *windows* ]]; then
+  # **Compiled here** — so that its initializer can be put in a later
+  # section ⇒ ⇒ ⇒ (see `build_registration_windows`).
+  build_registration_windows "$pkg/$registration_name"
+else
+  cp "$outdir/$registration_name" "$pkg/$registration_name"
+fi
 
 # **The debug information** — it is not wanted in a release.
 strip_library "$pkg/$final_name"
