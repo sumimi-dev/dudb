@@ -2,9 +2,10 @@ name: publish-crates
 
 # The crate on crates.io.
 #
-# **The key**: the repository's Settings → Secrets → `CARGO_REGISTRY_TOKEN`
-# (a crates.io token). Without it this step is skipped, and the release
-# (the binaries) goes on — one release does not need both.
+# **The credential is the runner's identity** — the repository is set up for
+# crates.io's trusted publishing ⇒ ⇒ ⇒ so there is no token to keep ⇒ ⇒ ⇒
+# and an **empty** token would be worse than none: cargo says "please
+# provide a non-empty token" and stops ⇒ ⇒ ⇒.
 #
 # **A separate workflow** — the crate and the binaries are two different
 # things, and a crate that did not make it should not take the binaries
@@ -20,13 +21,16 @@ on:
 
 permissions:
   contents: read
+  # **The runner's identity** — crates.io takes it (the repository is set up
+  # for trusted publishing) ⇒ ⇒ ⇒ so there is no token here at all ⇒ ⇒ ⇒
+  # and an **empty** token would be worse than none: cargo says "please
+  # provide a non-empty token" and stops ⇒ ⇒ ⇒.
+  id-token: write
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      HAS_CRATE_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -63,16 +67,9 @@ jobs:
             echo "already=false" >> $GITHUB_OUTPUT
           fi
 
-      # **Without a token there is nothing to do** — crates.io does not take
-      # the runner's identity for this crate, so the publish is skipped
-      # rather than failed.
+      # **No token** — the runner's identity is the credential (crates.io's
+      # trusted publishing) ⇒ ⇒ ⇒ so the environment variable is not set at
+      # all ⇒ ⇒ ⇒ an empty one would make cargo stop ⇒ ⇒ ⇒.
       - name: Publish the crate
-        if: steps.published.outputs.already != 'true' && env.HAS_CRATE_TOKEN == 'true'
+        if: steps.published.outputs.already != 'true'
         run: cargo publish --locked
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-
-      - name: Say that there was no token
-        if: steps.published.outputs.already != 'true' && env.HAS_CRATE_TOKEN != 'true'
-        run: |
-          echo "::notice::the repository has no CARGO_REGISTRY_TOKEN — the crate was not published"
