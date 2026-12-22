@@ -1,0 +1,38 @@
+# **The link plan** — which linker a target needs on which machine.
+#
+# **Why this is a table and not a guess in the script.** The linker that
+# links a package is the **target's** toolchain, not the machine's: a Linux
+# machine that builds for macOS links with zig (zig carries the macOS
+# headers, `libSystem.tbd` and its own libc++), and a Mac that builds for
+# the other architecture of its own platform links with Apple's clang.
+# Getting that wrong is what broke the macOS packaging: the trial link went
+# to the machine's `cc` — gcc on Linux — which links neither Mach-O nor
+# `-framework`.
+#
+# **The columns**
+#
+#   target     the target triple
+#   host       the machine: platform and architecture
+#   c_linker   how the C probe links: `cc`, `zigcc` or `msvc`
+#   c_flags    the flags that link needs on top of the package's own line
+#   probe_env  how the Rust probe links: `native`, `zig` or `msvc`
+#
+# **A row that is not here means the machine cannot do it** — the script says
+# so and says which step it skipped. It never falls back to the machine's
+# own compiler: a package that links on the wrong toolchain is not a package.
+#
+# **A missing row is an error, not a warning** — `scripts/test-link-plan.sh`
+# checks that every combination the CI uses has one.
+#
+aarch64-apple-darwin	macos-aarch64	cc	-lc++	native
+aarch64-apple-darwin	linux-x86_64	zigcc	-target aarch64-macos-none -lc++	zig
+aarch64-apple-darwin	linux-aarch64	zigcc	-target aarch64-macos-none -lc++	zig
+x86_64-apple-darwin	macos-x86_64	cc	-lc++	native
+x86_64-apple-darwin	macos-aarch64	cc	-lc++	native
+x86_64-apple-darwin	linux-x86_64	zigcc	-target x86_64-macos-none -lc++	zig
+x86_64-apple-darwin	linux-aarch64	zigcc	-target x86_64-macos-none -lc++	zig
+x86_64-unknown-linux-gnu	linux-x86_64	cc	-lstdc++ -lm -lpthread -ldl	native
+aarch64-unknown-linux-gnu	linux-aarch64	cc	-lstdc++ -lm -lpthread -ldl	native
+x86_64-pc-windows-msvc	windows-x86_64	msvc	-	msvc
+aarch64-pc-windows-msvc	windows-x86_64	msvc	-	msvc
+aarch64-pc-windows-msvc	windows-aarch64	msvc	-	msvc

@@ -20,17 +20,13 @@ name: The prebuilt DuckDB
 on:
   push:
     branches: [main]
-    paths: ['Cargo.lock']
+    # **The scripts too** — the packaging is the script, and a change in it
+    # changes what the packages are.
+    paths: ['Cargo.lock', 'scripts/**']
   workflow_dispatch:
     inputs:
       targets:
         description: 'The targets to build, comma-separated (empty means all of them)'
-        default: ''
-      mode:
-        description: "cc (the amalgamation) or cmake (DuckDB's own build, with httpfs)"
-        default: 'cc'
-      static_libs:
-        description: "the libraries that travel with the package (empty means the platform's own)"
         default: ''
 
 permissions:
@@ -49,7 +45,11 @@ jobs:
         run: |
           python3 - "${{ inputs.targets }}" <<'PY' >> "$GITHUB_OUTPUT"
           import json, sys
+          # **The order** — the Windows runners are the slowest to get, so
+          # they are asked for first: the jobs queue in this order.
           runner_for = {
+              "x86_64-pc-windows-msvc": "windows-latest",
+              "aarch64-pc-windows-msvc": "windows-11-arm",
               "x86_64-unknown-linux-gnu": "ubuntu-latest",
               "aarch64-unknown-linux-gnu": "ubuntu-24.04-arm",
               # **The Apple targets are cross-built here, with zig** — the
@@ -59,8 +59,6 @@ jobs:
               # linker reads (see the harvest script).
               "aarch64-apple-darwin": "ubuntu-latest",
               "x86_64-apple-darwin": "ubuntu-latest",
-              "x86_64-pc-windows-msvc": "windows-latest",
-              "aarch64-pc-windows-msvc": "windows-11-arm",
           }
           cross_for = {
               "aarch64-apple-darwin": True,
@@ -183,14 +181,13 @@ jobs:
       # the script is a shell script.
       #
       # **The checklist runs inside the script** — the files, the C probe
-      # (links and runs), and the Rust probe (a product's side: links and
-      # runs, with nothing to download). A package that does not pass it
-      # never becomes an artifact, so it is never published.
+      # (links and runs), the Rust probe (a product's side: links and runs,
+      # with nothing to download) and the archive's own format. A package
+      # that does not pass it never becomes an artifact, so it is never
+      # published.
       - name: Compile DuckDB, package it, and check it
         shell: bash
         env:
-          DUCKDB_BUILD_MODE: ${{ inputs.mode || 'cc' }}
-          DUDB_STATIC_LIBS: ${{ inputs.static_libs || '' }}
           DUDB_TARGET: ${{ matrix.cross == true && matrix.target || '' }}
           # **clang, not gcc** — the same code with clang is 2.5 MB smaller
           # after compression (measured on Linux x86_64: 19,616,260 bytes
@@ -200,21 +197,40 @@ jobs:
           # built with), and the cross build brings its own compiler (zig).
           CC: ${{ matrix.cross == true && '' || (runner.os == 'Windows' && 'cl.exe' || 'clang') }}
           CXX: ${{ matrix.cross == true && '' || (runner.os == 'Windows' && 'cl.exe' || 'clang++') }}
-        run: ./scripts/harvest-duckdb.sh out "$DUCKDB_BUILD_MODE"
+        run: |
+          set -uo pipefail
+          # **The exit code says what happened** — `0` all six steps passed,
+          # `1` one of them failed, `2` some of them were not done on this
+          # machine. The Apple packages are checked on a Linux runner: they
+          # are linked there (zig links them) and run on a Mac, so their
+          # checklist is `4 of 6` — which is not a failure, but it must not
+          # look like a pass either.
+          rc=0
+          ./scripts/harvest-duckdb.sh out cc || rc=$?
+          if [ "$rc" = "2" ]; then
+            echo "::warning::the checklist was not complete on this machine — see the summary above"
+            echo "the checklist was not complete here" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$rc"
 
       - name: The package is the asset
         uses: actions/upload-artifact@v4
         with:
           name: duckdb-${{ matrix.target }}
-          path: out/*.tar.xz
+          path: |
+            out/*.tar.xz
+            out/checklist-*.json
           if-no-files-found: error
 
   publish:
     name: Publish
     needs: build
-    # **What there is** — a target that failed does not hold back the ones
-    # that worked: the release grows as the targets arrive.
-    if: always()
+    # **All of them or none** — a release whose assets are half the targets
+    # is a release a product cannot use, and the consumer cannot tell which
+    # build an asset is from (the six assets on the last release came from
+    # three different runs). The manifest says which is which.
+    if: success()
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -231,12 +247,21 @@ jobs:
       - name: Put them on the release
         env:
           GH_TOKEN: ${{ github.token }}
+          # **How many are wanted** — the dispatch may ask for a subset, and
+          # then that subset is what the release has to hold.
+          WANTED: ${{ inputs.targets == '' && '6' || '' }}
         run: |
           set -euo pipefail
-          packages="$(find out -name 'duckdb-*.tar.xz')"
-          if [ -z "$packages" ]; then
-            echo "there is no package to publish"
-            exit 0
+          packages="$(find out -name 'duckdb-*.tar.xz' | sort)"
+          count="$(printf '%s\n' "$packages" | grep -c . || true)"
+          echo "the packages: $count"
+          wanted="$WANTED"
+          if [ -n "${{ inputs.targets }}" ]; then
+            wanted="$(printf '%s' "${{ inputs.targets }}" | tr ',' '\n' | grep -c . || true)"
+          fi
+          if [ "$count" != "$wanted" ]; then
+            echo "there are $count packages and $wanted were asked for — nothing is published" >&2
+            exit 1
           fi
           # **The version** is in the file names: duckdb-<version>-<target>.tar.xz
           name="$(basename "$(echo "$packages" | head -1)")"
@@ -250,12 +275,66 @@ jobs:
           tag="duckdb-$version"
           echo "the version is $version, the tag is $tag"
 
+          # **The manifest** — what is on the release, what each file is, and
+          # what the checklist said about it. The hashes are of the bytes
+          # that are uploaded, so the two cannot drift apart.
+          python3 - "$version" "$tag" <<'PY' > "out/duckdb-$version-manifest.json"
+          import hashlib, json, os, subprocess, sys
+
+          version, tag = sys.argv[1], sys.argv[2]
+          commit = subprocess.run(
+              ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+          ).stdout.strip()
+          targets = {}
+          for root, _, files in os.walk("out"):
+              for name in sorted(files):
+                  if not name.endswith(".tar.xz"):
+                      continue
+                  path = os.path.join(root, name)
+                  with open(path, "rb") as fh:
+                      digest = hashlib.sha256(fh.read()).hexdigest()
+                  target = name[len(f"duckdb-{version}-"):-len(".tar.xz")]
+                  checklist = {"done": 0, "of": 6}
+                  record = os.path.join(root, f"checklist-{target}.json")
+                  if os.path.isfile(record):
+                      with open(record) as fh:
+                          data = json.load(fh)
+                      checklist = {"done": data.get("done", 0), "of": data.get("of", 6)}
+                  targets[target] = {
+                      "asset": name,
+                      "sha256": digest,
+                      "size": os.path.getsize(path),
+                      "checklist": checklist,
+                  }
+          print(json.dumps({
+              "duckdb_version": version,
+              "tag": tag,
+              "dudb_commit": commit,
+              "targets": targets,
+          }, indent=2, sort_keys=True))
+          PY
+          cat "out/duckdb-$version-manifest.json"
+
           notes="DuckDB $version, compiled here once per target.
           The product links this instead of compiling the amalgamation
           (that compilation is 91% to 95% of a build)."
+          manifest="out/duckdb-$version-manifest.json"
+          # **A draft while it is being filled** — the upload is not atomic,
+          # and a half-written release is a broken one.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" $packages --clobber
+            gh release edit "$tag" --draft=true
           else
-            gh release create "$tag" $packages \
+            gh release create "$tag" --draft \
               --title "DuckDB $version" --notes "$notes"
           fi
+          gh release upload "$tag" $packages "$manifest" --clobber
+          # **The ones that are not ours** — an asset from an older run that
+          # this manifest does not name is an asset nobody can account for.
+          for asset in $(gh release view "$tag" --json assets --jq '.assets[].name'); do
+            case "$asset" in
+              duckdb-"$version"-*.tar.xz|duckdb-"$version"-manifest.json) ;;
+              *) echo "  removing $asset — the manifest does not name it"; gh release delete-asset "$tag" "$asset" --yes ;;
+            esac
+          done
+          gh release edit "$tag" --draft=false
+          echo "the release is there: $tag"

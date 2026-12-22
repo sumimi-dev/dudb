@@ -34,6 +34,13 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --all-targets -- -D warnings
 
+      # **The link plan** — the table that says which linker a target needs on
+      # which machine. It is a shell script and not a Rust test on purpose: it
+      # has to be able to run in a second, and it must not compile DuckDB to
+      # say something about a table.
+      - name: The link plan
+        run: ./scripts/test-link-plan.sh
+
       # **The test runs against the build the package is made of** — the
       # same compiler, the same flags: the functions in sections of their
       # own, and the linker dropping what nothing reaches. A test against a

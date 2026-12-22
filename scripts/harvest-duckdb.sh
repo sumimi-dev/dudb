@@ -2,21 +2,22 @@
 # **The prebuilt DuckDB** — compile it once, publish it, and let everybody
 # else link it.
 #
-#   scripts/harvest-duckdb.sh <out-dir> [cc|cmake]
+#   scripts/harvest-duckdb.sh <out-dir> [cc]
 #
 # Compiling DuckDB's amalgamation is 91% to 95% of a product build (measured:
 # 11.5 to 20.8 minutes per target in sumimi's release CI, 2m24s on a
 # 16-core Mac). This script compiles it **once per target** and packages it,
 # so that a product can link it instead of compiling it again.
 #
-# **Two ways to build it:**
+# **The way it is built** — the amalgamation the `duckdb` crate compiles
+# (the same crate, the same features: `parquet` and `json` are in there, and
+# `core_functions` always is).
 #
-#   `cc`     the amalgamation the `duckdb` crate compiles — dudb's own build
-#            does it (the same crate, the same features: `parquet` and `json`
-#            are in there, and `core_functions` always is)
-#   `cmake`  DuckDB's own build — **the only way to have httpfs inside**: the
-#            extension is not in the source tree (it lives in its own
-#            repository), and the amalgamation has no room for it
+# **There was a second way** — DuckDB's own build, with `httpfs` inside it.
+# It is gone: it cannot be cross-compiled to macOS (cmake needs a macOS
+# toolchain, and the archive it made was a Linux one in Apple's format), and
+# nobody asked for it. The product fetches the extension it needs at run
+# time, which is what it did before.
 #
 # What it does:
 #
@@ -34,16 +35,15 @@
 #      built for one DuckDB version, and the product has to know which
 #
 # The package is a tarball: `libduckdb_static.a`, `duckdb.h`, `version.txt`
-# and `features.txt`. The cmake build also needs the TLS libraries httpfs
-# reads https through ⇒ ⇒ ⇒ those are in `deps/`, and `link.txt` says what
-# the product has to link after the library.
+# and `features.txt`, and `link.txt` says what the product has to link after
+# the library.
 
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${1:?the directory the package goes into}"
 
-# **The way** — `cc` is the amalgamation, `cmake` is DuckDB's own build.
+# **The way** — `cc` is the amalgamation.
 mode="${2:-cc}"
 
 # The header of a DuckDB build, the version it was compiled from, and what is
@@ -57,35 +57,12 @@ CURL_ROOT="${CURL_ROOT:-/usr}"
 work=""
 pkg=""
 
-# **The name** — the cmake build has httpfs inside and the amalgamation does
-# not, so the two packages have different names on the same release.
-package_suffix=""
-
 # **What is inside** — the extensions that are compiled in.
 features=()
 
-# **The ones the cmake build compiled in** — the loader says which.
-compiled_in=""
-
-# **The TLS libraries** — what the product has to link after the library: the
-# name, and `:static` when the archive that travels with the package is the
-# one to use.
+# **What the product has to link after the library** — the name, and
+# `:static` when the archive that travels with the package is the one to use.
 link_lines=()
-
-# **Which libraries travel with the package** — the product is one file to
-# deploy, so the TLS libraries are static and the rest are the platform's.
-#
-# **On macOS** the whole closure travels: the shared ones are Homebrew's,
-# and a customer does not have Homebrew.
-#
-# **On Linux** the closure is the platform's: every distribution has
-# libnghttp2, libidn2, libpsl, libbrotli, libzstd, zlib and libgssapi_krb5,
-# and carrying them makes the package much bigger for nothing.
-#
-# **The environment has the last word** — `DUDB_STATIC_LIBS` with the names
-# separated by spaces, or `all` for every name that has an archive.
-static_libs="${DUDB_STATIC_LIBS:-}"
-static_all=0
 
 # **Where to look for them** — the directories the product's link has to be
 # told about.
@@ -96,8 +73,61 @@ link_search=()
 # its own platform, and Rosetta runs it).
 link_extra=()
 
-# **The archives that travel with the package** — the TLS libraries.
-deps=""
+# **The machine** — its platform and its architecture, the way the link plan
+# writes them down.
+host_identity() {
+  local os arch
+  case "$(uname -s)" in
+    Darwin) os="macos" ;;
+    Linux) os="linux" ;;
+    MINGW*|MSYS*|CYGWIN*) os="windows" ;;
+    *) os="unknown" ;;
+  esac
+  case "$(uname -m)" in
+    arm64|aarch64) arch="aarch64" ;;
+    x86_64|amd64) arch="x86_64" ;;
+    *) arch="$(uname -m)" ;;
+  esac
+  echo "$os-$arch"
+}
+
+# **The link plan** — the row for this target on this machine: the linker,
+# the flags it needs, and how the Rust probe links.
+#
+# **Nothing is printed when there is no row.** The machine cannot do that
+# link, and the caller says which step it skipped — it does not fall back to
+# the machine's own compiler, because a package that links on the wrong
+# toolchain is not a package.
+link_plan_row() {
+  local want_target="$1"
+  local file="$repo/scripts/link-plan.tsv"
+  local plan_target plan_host plan_c plan_flags plan_probe
+  [[ -f "$file" ]] || return 1
+  while IFS=$'\t' read -r plan_target plan_host plan_c plan_flags plan_probe; do
+    [[ -z "$plan_target" || "$plan_target" == \#* ]] && continue
+    if [[ "$plan_target" == "$want_target" && "$plan_host" == "$(host_identity)" ]]; then
+      printf '%s\t%s\t%s\n' "$plan_c" "$plan_flags" "$plan_probe"
+      return 0
+    fi
+  done < "$file"
+  return 1
+}
+
+# **The link plan, on its own** — the linker for a target on this machine,
+# and what the Rust probe links with. It is a lookup, not a guess: a target
+# this machine cannot link is an error, never the machine's own compiler.
+#
+#   scripts/harvest-duckdb.sh out toolchain <target>
+if [[ "$mode" == "toolchain" ]]; then
+  want_target="${3:?the target to look up}"
+  plan=""
+  if ! plan="$(link_plan_row "$want_target")"; then
+    echo "there is no way to link a $want_target package on this machine ($(host_identity))" >&2
+    exit 1
+  fi
+  printf '%s\n' "$plan"
+  exit 0
+fi
 
 # **A path the MSVC tools understand** — they are native programs, and the
 # paths Git Bash gives them (`/d/a/dudb/…`) they read as options ⇒ ⇒ ⇒ and
@@ -119,27 +149,47 @@ strip_library() {
   local archive="$1"
   local before after
   before="$(wc -c < "$archive")"
+  # **LLVM's strip** — the platform's own `strip` reads the objects of the
+  # platform it is on, and a Linux machine stripping a macOS archive learns
+  # nothing ("file format not recognized") => => => and the package keeps
+  # the debug information => => => and the two machines make two different
+  # packages => => =>. LLVM's reads both => => => and it is in the Rust
+  # toolchain => => =>.
+  local tool=""
+  local dir
+  # **Its own** — a loop variable is the caller's variable until the
+  # function returns.
+  local dir
+  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+    if [[ -x "$dir/llvm-strip" ]]; then
+      tool="$dir/llvm-strip"
+      break
+    fi
+  done
   case "$target" in
     *windows*)
-      # **LLVM's strip** — MSVC's own tools do not strip an archive.
-      local tool=""
-      local dir
-      # **Its own** — a loop variable is the caller's variable until the
-      # function returns, and the caller may be using the name.
-      local dir
-      for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
-        if [[ -x "$dir/llvm-strip.exe" ]]; then
-          tool="$dir/llvm-strip.exe"
-          break
-        fi
-      done
+      # **MSVC's own tools do not strip an archive.**
+      if [[ -z "$tool" ]]; then
+        for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+          if [[ -x "$dir/llvm-strip.exe" ]]; then
+            tool="$dir/llvm-strip.exe"
+            break
+          fi
+        done
+      fi
       if [[ -z "$tool" ]]; then
         echo "  there is no llvm-strip here — the archive keeps its debug information"
         return 0
       fi
       "$tool" --strip-debug "$archive" || return 0
       ;;
-    *apple*) strip -S "$archive" || return 0 ;;
+    *apple*)
+      if [[ -n "$tool" ]]; then
+        "$tool" --strip-debug "$archive" || return 0
+      else
+        strip -S "$archive" || return 0
+      fi
+      ;;
     *) strip --strip-debug "$archive" || return 0 ;;
   esac
   after="$(wc -c < "$archive")"
@@ -170,8 +220,11 @@ to_darwin_archive() {
     fi
   done
   if [[ -z "$ar" ]]; then
-    echo "  there is no llvm-ar here — the archive stays in GNU's format"
-    return 0
+    # **A package in GNU's format is a package Apple's linker refuses** — the
+    # failure shows up on a Mac, days later, in the customer's hands. So it
+    # is an error here, not a note.
+    echo "  there is no llvm-ar here — the archive cannot be written in Apple's format" >&2
+    return 1
   fi
   local staging="$work/darwin"
   local before after
@@ -196,42 +249,6 @@ to_darwin_archive() {
 # **One archive** — the pieces are unpacked and put back under names that
 # cannot collide: `ar -r` replaces a member that is already in the archive,
 # and two archives can have a member with the same name.
-merge_into_one() {
-  local out_file="$1"
-  shift
-  if [[ "$target" == *windows* ]]; then
-    # **MSVC's librarian** — it takes the libraries and writes one out.
-    # **The dash form** — Git Bash turns an argument that starts with a slash
-    # into a Windows path (`/NOLOGO` becomes `C:\Program Files\Git\NOLOGO`).
-    local arg
-    local args=()
-    for arg in "$@"; do
-      args+=("$(win_path "$arg")")
-    done
-    MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO "-OUT:$(win_path "$out_file")" "${args[@]}"
-    return
-  fi
-  local staging="$work/merge"
-  rm -rf "$staging"
-  mkdir -p "$staging"
-  local index=0
-  local src dir obj
-  for src in "$@"; do
-    dir="$staging/$index"
-    mkdir -p "$dir"
-    (
-      cd "$dir"
-      ar -x "$src"
-    )
-    for obj in "$dir"/*.o; do
-      [[ -f "$obj" ]] || continue
-      cp "$obj" "$staging/$(printf '%03d' "$index")-$(basename "$obj")"
-    done
-    index=$((index + 1))
-  done
-  rm -f "$out_file"
-  ar -rcs "$out_file" "$staging"/*.o
-}
 
 # **The newest file with that name** — the loop is not a pipe on purpose:
 # `xargs` runs its command once with nothing to do, and then the script would
@@ -247,15 +264,6 @@ find_newest() {
 }
 
 # **How many jobs** — the machine's cores.
-jobs_count() {
-  local n=""
-  if command -v nproc >/dev/null 2>&1; then
-    n="$(nproc)"
-  elif command -v sysctl >/dev/null 2>&1; then
-    n="$(sysctl -n hw.ncpu)"
-  fi
-  echo "${n:-4}"
-}
 
 # **Where the libraries are** — the roots' own directories, the platform's,
 # Homebrew's, and the ones the TLS libraries were built with.
@@ -292,34 +300,6 @@ library_dirs() {
 # **The TLS libraries are looked for in their own root** — the headers and
 # the archive have to be the same version, and the platform's own are in
 # different places.
-static_archive_path() {
-  local lib="$1"
-  local dirs=()
-  case "$lib" in
-    ssl | crypto)
-      dirs=("$OPENSSL_ROOT/lib")
-      [[ "$OPENSSL_ROOT" == "/usr" ]] && dirs+=($(library_dirs))
-      ;;
-    curl)
-      dirs=("$CURL_ROOT/lib")
-      [[ "$CURL_ROOT" == "/usr" ]] && dirs+=($(library_dirs))
-      ;;
-    *)
-      dirs=($(library_dirs))
-      ;;
-  esac
-  local dir
-  # **Its own** — a loop variable is the caller's variable until the
-  # function returns, and the caller may be using the name.
-  local dir
-  for dir in "${dirs[@]}"; do
-    if [[ -f "$dir/lib${lib}.a" ]]; then
-      echo "$dir/lib${lib}.a"
-      return 0
-    fi
-  done
-  return 1
-}
 
 # **The package** — the library, the header, the version, what is inside, and
 # the TLS libraries the product has to link after it.
@@ -356,7 +336,7 @@ write_package() {
   } > "$pkg/link-search.txt"
 
   mkdir -p "$out"
-  package="$out/duckdb-$version-$target$package_suffix.tar.xz"
+  package="$out/duckdb-$version-$target.tar.xz"
   tar cJf "$package" -C "$pkg" .
   echo "packaged $package:"
   ls -la "$pkg" | sed 's/^/  /'
@@ -367,180 +347,13 @@ write_package() {
   check_package "$pkg"
 }
 
-# **DuckDB's own build** — the one that can have httpfs inside.
-#
-# The source is the release tarball: the amalgamation the `duckdb` crate uses
-# does not carry the extensions that live in their own repositories, and
-# httpfs is one of them.
-#
-# **The extension is asked for in the local config** — that file is what
-# DuckDB's build reads for the extensions to fetch and to link statically.
-build_with_cmake() {
-  local src="$work/duckdb-src"
-  local build="$work/cmake"
-
-  echo "fetching the DuckDB $version source"
-  # **HTTP/1.1** — some networks break the framing of the second version.
-  curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 900 \
-    -o "$work/duckdb.tar.gz" \
-    "https://github.com/duckdb/duckdb/archive/refs/tags/v$version.tar.gz"
-  tar xzf "$work/duckdb.tar.gz" -C "$work"
-  mv "$work/duckdb-$version" "$src"
-
-  cat > "$src/extension/extension_config_local.cmake" <<'EOF'
-# **httpfs** — the extension that reads https and s3. It is not in the tree;
-# it lives in its own repository, and this file is what asks for it.
-#
-# The repository and the commit are the ones DuckDB's own release builds
-# use for this version ⇒ ⇒ ⇒ so the extension is the one that belongs to
-# this DuckDB ⇒ ⇒ ⇒. Without them the build looks for a directory in the
-# tree and does not find one.
-duckdb_extension_load(httpfs
-    GIT_URL https://github.com/duckdb/duckdb-httpfs
-    GIT_TAG f71cfdb4bff85b9e15b1f3b842d9aa395aff0167
-)
-duckdb_extension_statically_link(httpfs)
-EOF
-
-  echo "configuring"
-  cmake -S "$src" -B "$build" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DDUCKDB_EXPLICIT_VERSION="$version" \
-    -DBUILD_UNITTESTS=OFF \
-    -DBUILD_SHELL=OFF \
-    -DBUILD_BENCHMARKS=OFF \
-    -DENABLE_SANITIZER=OFF \
-    -DEXTENSION_STATIC_BUILD=1 \
-    -DSKIP_EXTENSIONS="icu" \
-    -DOPENSSL_USE_STATIC_LIBS="$openssl_static" \
-    -DCURL_USE_STATIC_LIBS="$curl_static" \
-    -DOPENSSL_ROOT_DIR="$OPENSSL_ROOT" \
-    -DCURL_ROOT_DIR="$CURL_ROOT"
-
-  # **What is compiled in** — the loader says, and the build writes it when it
-  # is configured. Every one of them is a target of its own: the extensions
-  # and the capabilities are archives, not part of the library.
-  local loader="$build/src/duckdb_static_extension_loader.c"
-  local names
-  names="$(sed -n 's|^// Registers the extensions: ||p' "$loader" | head -1)"
-  if [[ -z "$names" ]]; then
-    echo "the build did not write the loader ($loader)" >&2
-    exit 1
-  fi
-  echo "the extensions that are compiled in: $names"
-  compiled_in="$names"
-
-  local targets="duckdb_static"
-  local name target
-  for name in $names; do
-    target="$(cmake_target_for "$build" "$name" || true)"
-    if [[ -z "$target" ]]; then
-      echo "the build does not know a target for $name" >&2
-      exit 1
-    fi
-    targets="$targets $target"
-  done
-
-  echo "building — this is the slow part"
-  cmake --build "$build" -j"$(jobs_count)" --target $targets
-}
-
-# **The target that makes that archive** — the build made a directory for
-# every target it knows, and that is what says which one it is: an extension
-# is `<name>_extension`, a capability is `duckdb_<name>`.
-cmake_target_for() {
-  local build="$1"
-  local name="$2"
-  local found
-  found="$(find "$build" -type d -name "${name}_extension.dir" -print -quit 2>/dev/null)"
-  if [[ -n "$found" ]]; then
-    echo "${name}_extension"
-    return 0
-  fi
-  found="$(find "$build" -type d -name "duckdb_${name}.dir" -print -quit 2>/dev/null)"
-  if [[ -n "$found" ]]; then
-    echo "duckdb_${name}"
-    return 0
-  fi
-  return 1
-}
-
 # **The loader** — DuckDB registers the extensions that are compiled in
 # through a generated file: it calls the describe function of each one, and
-# the describe function is what pulls the extension out of its archive. The
-# cmake build writes that file for the programs it links, but not for the
-# library, so it is compiled here.
+# the describe function is what pulls the extension out of its archive.
 #
 # **It is compiled into the program, not into an archive** — the linker drops
 # a member of an archive that nothing asks for ⇒ ⇒ ⇒ so the archive is
 # merged into the library and the whole of it is linked.
-build_loader() {
-  local src="$1"
-  local build="$2"
-  local out_file="$3"
-  local loader_src="$build/src/duckdb_static_extension_loader.c"
-  local autoregister_src="$src/extension/loader/static_extension_autoregister.cpp"
-
-  if [[ ! -f "$loader_src" ]]; then
-    echo "the cmake build did not write the loader ($loader_src)" >&2
-    exit 1
-  fi
-
-  local obj_dir="$work/loader"
-  rm -rf "$obj_dir"
-  mkdir -p "$obj_dir"
-
-  if [[ "$target" == *windows* ]]; then
-    # **The registration's initializer runs after the library's globals** —
-    # MSVC puts the C++ dynamic initializers in `.CRT$XCU`, and the linker
-    # concatenates that section in the order the objects appear on the
-    # command line ⇒ ⇒ ⇒ so the registration (which writes into DuckDB's
-    # global registry) has to come after the library's ⇒ ⇒ ⇒ ⇒
-    # `#pragma init_seg` puts its initializer in a **later** section
-    # (`.CRT$XCW`) ⇒ ⇒ ⇒ and the linker sorts those sections by name ⇒ ⇒ ⇒
-    # so it runs after every `.CRT$XCU` ⇒ ⇒ ⇒ whatever order the archives
-    # are in ⇒ ⇒ ⇒.
-    #
-    # **Forced include** — the pragma has to come before any global object
-    # in that file, and `/FI` puts it at the very top.
-    local init_seg="$work/init_seg.h"
-    printf '#pragma warning(disable: 4075)\n#pragma init_seg(".CRT$XCW")\n' > "$init_seg"
-    (
-      cd "$obj_dir"
-      # **The dash form** — Git Bash turns an argument that starts with a
-      # slash into a Windows path.
-      MSYS2_ARG_CONV_EXCL='*' cl.exe /nologo /c /EHsc /DDUCKDB_STATIC_BUILD \
-        "/FI$(win_path "$init_seg")" \
-        "/I$(win_path "$src/src/include")" \
-        "$(win_path "$loader_src")" "$(win_path "$autoregister_src")"
-    )
-    local obj
-    local objects=()
-    for obj in "$obj_dir"/*.obj; do
-      [[ -f "$obj" ]] || continue
-      objects+=("$obj")
-    done
-    if [[ ${#objects[@]} -eq 0 ]]; then
-      echo "the loader did not compile" >&2
-      exit 1
-    fi
-    local arg
-    local args=()
-    for arg in "${objects[@]}"; do
-      args+=("$(win_path "$arg")")
-    done
-    MSYS2_ARG_CONV_EXCL='*' "$MSVC/lib.exe" -NOLOGO "-OUT:$(win_path "$out_file")" "${args[@]}"
-    return
-  fi
-
-  # **Compiled as C++** — the template is C, but it is compiled with the same
-  # compiler as the file that calls it.
-  c++ -c -O2 -fPIC -DDUCKDB_STATIC_BUILD -I"$src/src/include" \
-    "$loader_src" -o "$obj_dir/loader.o"
-  c++ -c -O2 -fPIC -DDUCKDB_STATIC_BUILD \
-    "$autoregister_src" -o "$obj_dir/autoregister.o"
-  ar -rcs "$out_file" "$obj_dir/loader.o" "$obj_dir/autoregister.o"
-}
 
 # **The registration, compiled here (Windows)** — so that its static
 # initializer can be put in a later section ⇒ ⇒ ⇒.
@@ -604,192 +417,11 @@ build_registration_windows() {
 # **The archive of that name** — the extension's own, or the capability's.
 # Each one is an archive of its own: the extension is not in the library, and
 # the loader is what pulls it in.
-cmake_archive_for() {
-  local build="$1"
-  local name="$2"
-  local archive
-  archive="$(find_newest "$build" -name "lib${name}_extension.a")"
-  if [[ -z "$archive" ]]; then
-    archive="$(find_newest "$build" -name "libduckdb_${name}.a")"
-  fi
-  if [[ -z "$archive" ]]; then
-    echo "the archive of $name is not in the build" >&2
-    return 1
-  fi
-  echo "$archive"
-}
 
 # **Where to look** — the same directory twice is noise on the link line.
-add_search_dir() {
-  local dir="$1"
-  local known
-  if [[ ${#link_search[@]} -gt 0 ]]; then
-    for known in "${link_search[@]}"; do
-      [[ "$known" == "$dir" ]] && return 0
-    done
-  fi
-  link_search+=("$dir")
-}
 
 # **Which libraries travel with the package** — the default, per platform.
 #
-# **On macOS** the whole closure travels: the shared ones are Homebrew's,
-# and a customer does not have Homebrew. The binary stays one file.
-#
-# **On Linux** the closure is the platform's: every distribution has
-# libnghttp2, libidn2, libpsl, libbrotli, libzstd, zlib and libgssapi_krb5,
-# and carrying them makes the package much bigger for nothing.
-resolve_static_libs() {
-  if [[ -n "$static_libs" ]]; then
-    if [[ "$static_libs" == "all" ]]; then
-      static_all=1
-      static_libs=""
-      echo "the libraries that travel: all of them (the environment says so)"
-    else
-      echo "the libraries that travel: $static_libs (the environment says so)"
-    fi
-    return
-  fi
-  case "$target" in
-    *apple*) static_all=1 ;;
-    *) static_libs="ssl crypto curl" ;;
-  esac
-  if [[ "$static_all" == "1" ]]; then
-    echo "the libraries that travel: all of them"
-  else
-    echo "the libraries that travel: $static_libs"
-  fi
-}
-
-# **The TLS libraries** — httpfs reads https through OpenSSL and libcurl, so
-# the product needs them. They are not part of the DuckDB archive: they are
-# linked after it, and the ones the platform has as archives travel with the
-# package.
-collect_deps() {
-  local flags=""
-  # **The list comes from the same place the build got them** — the curl that
-  # is being linked, not one that happens to be on the path.
-  if [[ -x "$CURL_ROOT/bin/curl-config" ]]; then
-    flags="$("$CURL_ROOT/bin/curl-config" --static-libs 2>/dev/null || true)"
-  fi
-  if [[ -z "$flags" ]]; then
-    flags="$(pkg-config --static --libs libcurl 2>/dev/null || true)"
-  fi
-  if [[ -z "$flags" ]]; then
-    flags="-lcurl -lssl -lcrypto"
-  fi
-
-  deps="$pkg/deps"
-  rm -rf "$deps"
-  mkdir -p "$deps"
-
-  local lib archive dir seen=""
-  # **The names** — the flags say them as `-lfoo` or as the path of the
-  # archive itself.
-  local names
-  names="$(echo "$flags" | tr ' ' '\n' | awk '
-    /^-l/ { print substr($0, 3); next }
-    /\/lib.*\.(a|so|dylib)$/ {
-      name = $0
-      sub(/^.*\/lib/, "", name)
-      sub(/\.(a|so|dylib)$/, "", name)
-      print name
-    }')"
-  # **Where they are** — the flags say, and that is where the build got
-  # them too: the same directories, the same version.
-  local search
-  search="$(echo "$flags" | tr ' ' '\n' | sed -n 's|^-L||p')"
-  # **Its own** — a loop variable is the caller's variable until the
-  # function returns, and the caller may be using the name.
-  local dir
-  for dir in $search; do
-    if [[ -d "$dir" ]]; then
-      link_search+=("$dir")
-      # **And they are where the libraries are** — Homebrew's are keg-only,
-      # so they are not in the prefix, and the ones the TLS libraries were
-      # built with are the ones that have to be used.
-      extra_dirs+=("$dir")
-    fi
-  done
-  for lib in $names; do    # **The C++ runtime** — it is not ours: the product links it itself.
-    case "$lib" in
-      stdc++ | c++ | gcc_s | m) continue ;;
-    esac
-    # **Once** — the list says the same library more than once.
-    case "$seen" in
-      *" $lib "*) continue ;;
-    esac
-    seen="$seen $lib "
-
-    archive=""
-    if [[ "$static_all" == "1" ]]; then
-      archive="$(static_archive_path "$lib" || true)"
-    else
-      case " $static_libs " in
-        *" $lib "*) archive="$(static_archive_path "$lib" || true)" ;;
-      esac
-    fi
-    if [[ -n "$archive" ]]; then
-      cp "$archive" "$deps/"
-      # **Writable** — the archive of a package is often read-only, and the
-      # next one may be the same file.
-      chmod u+w "$deps/lib${lib}.a"
-      link_lines+=("${lib}:static")
-      echo "  $lib — the archive travels with the package"
-    else
-      # **The platform's own** — the shared one. The static one is the
-      # closure this route is trying not to carry, and the trial link
-      # below says whether anything wants it at all.
-      found=""
-      # **Its own** — a loop variable is the caller's variable until the
-      # function returns, and the caller may be using the name.
-      local dir
-      for dir in $(library_dirs); do
-        if [[ -f "$dir/lib${lib}.so" || -f "$dir/lib${lib}.dylib" ]]; then
-          add_search_dir "$dir"
-          found="$lib"
-          break
-        fi
-      done
-      if [[ -n "$found" ]]; then
-        link_lines+=("$lib")
-        echo "  $lib — the platform's own"
-      else
-        # **It goes on the link line anyway** — the platform's own linker
-        # knows more than this script does: on macOS the SDK has libraries
-        # that are not on the disk (libiconv, libresolv), and the linker
-        # finds them. If it does not have it either, the trial link says
-        # so and the line is taken off again.
-        link_lines+=("$lib")
-        echo "  $lib — not here; the platform's linker may have it"
-      fi
-    fi
-  done
-
-  # **The frameworks** — on macOS the extension reads the system's
-  # certificates, and the static libcurl reads the system's proxy settings.
-  # Neither asks for them by name: they are what the archives need.
-  if [[ "$target" == *apple* ]]; then
-    link_lines+=("framework:CoreFoundation" "framework:Security" "framework:SystemConfiguration")
-    echo "  the frameworks: CoreFoundation, Security, SystemConfiguration"
-  fi
-}
-
-# **One more archive** — the one that has what the linker wants.
-add_dep() {
-  local archive="$1"
-  local name
-  name="$(basename "$archive" .a | sed 's/^lib//')"
-  cp "$archive" "$deps/"
-  chmod u+w "$deps/$(basename "$archive")"
-  # **Not again** — a name that is on the line is on it.
-  case " ${link_lines[*]} " in
-    *" ${name}:static "*) ;;
-    *) link_lines+=("${name}:static") ;;
-  esac
-  echo "  $name — the linker wanted it"
-}
-
 # **The trial link** — the library, the loader, and what the package says.
 #
 # **The whole archives** — the registration is inside, and nothing
@@ -841,20 +473,41 @@ trial_link() {
       load+=(-Wl,--whole-archive "$pkg/$name" -Wl,--no-whole-archive)
     fi
   done
-  # **The C++ runtime** — the DuckDB in there is C++.
-  if [[ "$target" == *apple* ]]; then
-    cc "$source" -I"$pkg" -o "$program" \
-      "${link_extra[@]+"${link_extra[@]}"}" \
-      "${search[@]}" \
-      "${load[@]}" \
-      "${flags[@]}" -lc++ 2> "$work/link.log"
-  else
-    cc "$source" -I"$pkg" -o "$program" \
-      "${link_extra[@]+"${link_extra[@]}"}" \
-      "${search[@]}" \
-      "${load[@]}" \
-      "${flags[@]}" -lstdc++ -lm -lpthread -ldl 2> "$work/link.log"
+  # **The linker** — the **target's** toolchain, from the link plan. The
+  # machine's own `cc` is not it: on a Linux machine that is gcc, and gcc
+  # links neither Mach-O nor `-framework` ⇒ ⇒ ⇒ so the trial link for a
+  # macOS package has to go through zig ⇒ ⇒ ⇒ and the plan says so.
+  local plan plan_c plan_flags plan_probe
+  if ! plan="$(link_plan_row "$target")"; then
+    echo "  this machine ($(host_identity)) cannot link a $target package" >&2
+    return 1
   fi
+  IFS=$'\t' read -r plan_c plan_flags plan_probe <<< "$plan"
+  local plan_args=()
+  read -r -a plan_args <<< "$plan_flags"
+  case "$plan_c" in
+    cc)
+      cc "$source" -I"$pkg" -o "$program" \
+        "${link_extra[@]+"${link_extra[@]}"}" \
+        "${search[@]}" \
+        "${load[@]}" \
+        "${flags[@]}" "${plan_args[@]+"${plan_args[@]}"}" 2> "$work/link.log"
+      ;;
+    zigcc)
+      # **zig** — it carries the macOS headers, `libSystem.tbd` and its own
+      # libc++ ⇒ ⇒ ⇒ and its linker reads the archive the package's own
+      # format is written in.
+      "${ZIG:-zig}" cc "$source" -I"$pkg" -o "$program" \
+        "${link_extra[@]+"${link_extra[@]}"}" \
+        "${search[@]}" \
+        "${load[@]}" \
+        "${flags[@]}" "${plan_args[@]+"${plan_args[@]}"}" 2> "$work/link.log"
+      ;;
+    *)
+      echo "  the link plan does not say how to link a $target package here" >&2
+      return 1
+      ;;
+  esac
 }
 
 # **The file name of an archive in the package** — the link line says the
@@ -944,43 +597,11 @@ link_trial_msvc() {
 }
 
 # **Who has what the linker wants** — the archives around, once.
-find_providers() {
-  local missing="$1"
-  local archive dir
-  # **Its own** — a loop variable is the caller's variable until the
-  # function returns, and the caller may be using the name.
-  local dir
-  for dir in $(library_dirs); do
-    for archive in "$dir"/*.a; do
-      [[ -f "$archive" ]] || continue
-      if [[ -f "$deps/$(basename "$archive")" ]]; then
-        continue
-      fi
-      # **The symbols** — into a variable, not a pipe: `grep -q` leaves the
-      # pipe early, and the one that wrote into it is killed by the signal
-      # ⇒ ⇒ ⇒ and the pipeline's status is then the signal's ⇒ ⇒ ⇒.
-      local symbols
-      symbols="$(nm --defined-only "$archive" 2>/dev/null | awk '{print $NF}')"
-      if grep -qxF -f "$missing" <<< "$symbols" 2>/dev/null; then
-        echo "$archive"
-      fi
-    done
-  done
-}
 
 # **The symbols of a shared library** — the names without the version the
 # file carries them under (`foo@@GLIBC_2.2.5` is `foo` to the linker).
 #
 # **Two tools** — the GNU one and the one in Apple's tools.
-dynamic_symbols() {
-  local lib="$1"
-  local out=""
-  out="$(nm -D --defined-only "$lib" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')"
-  if [[ -z "$out" ]]; then
-    out="$(nm -gU "$lib" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//')"
-  fi
-  printf '%s\n' "$out"
-}
 
 # **Who has what the linker wants, as a shared library** — the platform's
 # own. The closure of libcurl (Kerberos, ICU, nghttp2, idn2, psl, brotli,
@@ -988,23 +609,6 @@ dynamic_symbols() {
 #
 # **Only the ones the linker can ask for** — `libfoo.so`, not
 # `libfoo.so.3`: the `-lfoo` the product's link uses needs the first.
-find_shared_providers() {
-  local missing="$1"
-  local dir lib symbols
-  # **Its own** — a loop variable is the caller's variable until the
-  # function returns, and the caller may be using the name.
-  local dir
-  for dir in $(library_dirs); do
-    for lib in "$dir"/lib*.so "$dir"/lib*.dylib; do
-      [[ -f "$lib" ]] || continue
-      symbols="$(dynamic_symbols "$lib")"
-      [[ -z "$symbols" ]] && continue
-      if grep -qxF -f "$missing" <<< "$symbols" 2>/dev/null; then
-        echo "$lib"
-      fi
-    done
-  done
-}
 
 # **The package has to link on its own** — a machine that has nothing but
 # the package ⇒ ⇒ ⇒ so the harvest tries it ⇒ ⇒ ⇒ and what the linker says
@@ -1012,116 +616,6 @@ find_shared_providers() {
 #
 # **An archive is not the whole of a library** — brotli's decoder wants the
 # common part, and nothing says so ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ the linker says it ⇒ ⇒ ⇒.
-link_trial() {
-  local round missing providers archive
-  # **The program to link** — the caller may bring its own (the verify
-  # mode has one that does more than ask for one).
-  local source="${1:-$work/probe.c}"
-  local program="${2:-$work/probe}"
-  cat > "$work/probe.c" <<'EOF'
-#include "duckdb.h"
-
-int main(void) {
-	duckdb_database db;
-	duckdb_connection con;
-	duckdb_result result;
-	if (duckdb_open(0, &db)) return 1;
-	if (duckdb_connect(db, &con)) return 1;
-	if (duckdb_query(con, "SELECT 1", &result)) return 1;
-	duckdb_destroy_result(&result);
-	duckdb_disconnect(&con);
-	duckdb_close(&db);
-	return 0;
-}
-EOF
-  for round in 1 2 3 4 5; do
-    if trial_link "$source" "$program"; then
-      echo "  the package links on its own"
-      return 0
-    fi
-    # **A library the platform does not have** — the linker says so, and
-    # then the package must not say it either.
-    gone="$(grep -aoE "library '[^']+' not found for -l[^ ]+|cannot find -l[^ ]+" "$work/link.log" \
-      | sed -E 's/.*-l//' | sort -u || true)"
-    if [[ -n "$gone" ]]; then
-      for name in $gone; do
-        kept=()
-        if [[ ${#link_lines[@]} -gt 0 ]]; then
-          for line in "${link_lines[@]}"; do
-            [[ "$line" == "$name" || "$line" == "$name:static" ]] && continue
-            kept+=("$line")
-          done
-        fi
-        link_lines=("${kept[@]}")
-        echo "  $name — the platform does not have it; off the link line"
-      done
-      continue
-    fi
-    # **What the linker says is missing** — the two linkers say it in two
-    # ways.
-    missing="$work/missing.txt"
-    { grep -aoE "undefined reference to \`[^']+'|\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from" \
-        "$work/link.log" || true; } \
-      | sed -E "s/^undefined reference to \`([^']+)'$/\1/; s/^\"(_?[A-Za-z_][A-Za-z0-9_]*)\", referenced from$/\1/" \
-      | sort -u > "$missing"
-    # **Who wants it** — the linker says which file the reference came from,
-    # and that is what says whose closure it is.
-    { grep -a "referenced from" "$work/link.log" || true; } \
-      | sort -u > "$work/missing-context.txt"
-    if [[ -s "$work/missing-context.txt" ]]; then
-      echo "  what asks for it:"
-      head -5 "$work/missing-context.txt" | sed 's/^/    /'
-    fi
-    if [[ ! -s "$missing" ]]; then
-      echo "the package does not link, and the linker did not say what is missing:" >&2
-      tail -40 "$work/link.log" >&2
-      return 1
-    fi
-    # **The platform's own first** — the closure of libcurl (Kerberos,
-    # ICU, nghttp2, idn2, psl, brotli, zstd, zlib) is the platform's, and
-    # carrying it in the package is what this route is trying not to do.
-    shared="$(find_shared_providers "$missing")"
-    added=0
-    for lib in $shared; do
-      name="$(basename "$lib")"
-      name="${name#lib}"
-      name="${name%.so}"
-      name="${name%.dylib}"
-      # **Not one that travels** — it is in the package already, and the
-      # linker would find the same symbol twice.
-      if [[ "$static_all" == "1" ]]; then
-        continue
-      fi
-      case " $static_libs " in
-        *" $name "*) continue ;;
-      esac
-      # **Not again** — a name that is on the line is on it.
-      case " ${link_lines[*]} " in
-        *" $name "*) ;;
-        *) link_lines+=("$name") ;;
-      esac
-      add_search_dir "$(dirname "$lib")"
-      added=$((added + 1))
-      echo "  $name — the platform's own"
-    done
-    if [[ "$added" -gt 0 ]]; then
-      continue
-    fi
-    providers="$(find_providers "$missing")"
-    if [[ -z "$providers" ]]; then
-      echo "the package does not link, and no archive around has what it wants:" >&2
-      head -20 "$missing" >&2
-      tail -20 "$work/link.log" >&2
-      return 1
-    fi
-    for archive in $providers; do
-      add_dep "$archive"
-    done
-  done
-  echo "the package still does not link after five rounds" >&2
-  tail -40 "$work/link.log" >&2
-  return 1
-}
 
 cd "$repo"
 
@@ -1168,6 +662,24 @@ else
   loader_name="libduckdb_static_extension_loader.a"
 fi
 
+# **The SDK** — on macOS the linker reads the SDK's own stubs, and the
+# Command Line Tools' SDK on some machines is broken ("tapi error: malformed
+# file" and "unknown architecture arm64e.x1-macos") ⇒ ⇒ ⇒ and Xcode's is
+# not ⇒ ⇒ ⇒ so Xcode's is the one that is used.
+#
+# **Only for the target's own platform** — a cross build carries its own
+# headers (zig has the macOS ones) and has no SDK to point at.
+if [[ "$target" == *apple* && "$(uname -s)" == "Darwin" ]]; then
+  xcode_sdks="/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs"
+  if [[ -d "$xcode_sdks" ]]; then
+    xcode_sdk="$(ls -d "$xcode_sdks"/MacOSX*.sdk 2>/dev/null | sort -V | tail -1)"
+    if [[ -n "$xcode_sdk" ]]; then
+      export SDKROOT="$xcode_sdk"
+      echo "the SDK: $SDKROOT"
+    fi
+  fi
+fi
+
 # **The real tools on Windows.** Git Bash has a `link` of its own — a
 # coreutils program — and it is on the PATH first, so the build would call
 # that one instead of the Microsoft's. Visual Studio knows where its tools
@@ -1207,48 +719,6 @@ if [[ "$target" == *windows* ]]; then
   export "CARGO_TARGET_${triple}_LINKER=$MSVC/link.exe"
 fi
 
-# **Where pkg-config looks** — Homebrew's keg-only libraries are not on the
-# path, and on macOS they are the ones there are.
-pkg_extra=""
-prefix=""
-if command -v brew >/dev/null 2>&1; then
-  for formula in openssl openssl@3 curl; do
-    prefix="$(brew --prefix "$formula" 2>/dev/null || true)"
-    if [[ -n "$prefix" && -d "$prefix/lib/pkgconfig" ]]; then
-      pkg_extra="$pkg_extra:$prefix/lib/pkgconfig"
-    fi
-  done
-fi
-if [[ -n "$pkg_extra" ]]; then
-  export PKG_CONFIG_PATH="${pkg_extra#:}:${PKG_CONFIG_PATH:-}"
-fi
-
-# **Where the TLS libraries are** — pkg-config says, and the platform's own
-# when it says nothing.
-OPENSSL_ROOT="$(pkg-config --variable=prefix openssl 2>/dev/null || true)"
-OPENSSL_ROOT="${OPENSSL_ROOT:-/usr}"
-CURL_ROOT="$(pkg-config --variable=prefix libcurl 2>/dev/null || true)"
-CURL_ROOT="${CURL_ROOT:-/usr}"
-echo "the TLS libraries: OpenSSL in $OPENSSL_ROOT, libcurl in $CURL_ROOT"
-
-# **Static or not** — the product is one file to deploy ⇒ ⇒ ⇒ so the TLS
-# libraries have to be the static ones ⇒ ⇒ ⇒ when the platform has them.
-openssl_static=OFF
-curl_static=OFF
-if [[ -f "$OPENSSL_ROOT/lib/libssl.a" ]]; then openssl_static=ON; fi
-if [[ -f "$CURL_ROOT/lib/libcurl.a" ]]; then curl_static=ON; fi
-echo "the TLS libraries: OpenSSL static=$openssl_static, libcurl static=$curl_static"
-
-# **Which libraries travel with the package** — it depends on the platform.
-resolve_static_libs
-
-# **Where pkg-config looks** — the TLS libraries' own directories come first:
-# the platform's own are for the platform.
-pkg_dirs="$OPENSSL_ROOT/lib/pkgconfig:$CURL_ROOT/lib/pkgconfig"
-if [[ -n "${PKG_CONFIG_PATH:-}" ]]; then
-  pkg_dirs="$pkg_dirs:$PKG_CONFIG_PATH"
-fi
-export PKG_CONFIG_PATH="$pkg_dirs"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -1317,6 +787,45 @@ int main(int argc, char **argv) {
 EOF
 }
 
+# **The members of an archive** — the names, one per line.
+#
+# **The headers, read here** — the format is a header per member and the
+# header says the name. Apple's `ar` reads Apple's archive and GNU's reads
+# GNU's, and LLVM's reads both but **hides the symbol table** ⇒ ⇒ ⇒ so the
+# member this check looks for (`__.SYMDEF`) would not be there ⇒ ⇒ ⇒ and the
+# check would be about nothing.
+archive_members() {
+  local archive="$1"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "there is no python3 to read the archive with" >&2
+    return 1
+  fi
+  python3 - "$archive" <<'PY'
+import sys
+
+data = open(sys.argv[1], "rb").read()
+if not data.startswith(b"!<arch>\n"):
+    sys.exit(1)
+pos = 8
+while pos + 60 <= len(data):
+    header = data[pos : pos + 60]
+    name = header[0:16].decode("ascii", "replace").strip()
+    try:
+        size = int(header[48:58].decode("ascii", "replace").strip())
+    except ValueError:
+        break
+    # **The long name** — Apple's format puts the name of a member whose name
+    # does not fit in the header in the member's own data, and the header
+    # says how long it is (`#1/12`); GNU's format puts those names in a
+    # member of its own (`//`).
+    if name.startswith("#1/"):
+        length = int(name[3:])
+        name = data[pos + 60 : pos + 60 + length].split(b"\0")[0].decode("ascii", "replace")
+    print(name.strip())
+    pos += 60 + size + (size % 2)
+PY
+}
+
 # **The checklist** — what a package has to pass before it is published, and
 # before a product may trust it.
 #
@@ -1327,35 +836,69 @@ EOF
 #   3. **the C probe runs** — it writes a Parquet file and reads it back
 #   4. **the Rust probe links** — the product's side: rustc's link is not the C one
 #   5. **the Rust probe runs** — with nothing to download, so what works is inside
+#   6. **the archive is in the format the platform's linker reads**
 #
-# **Steps 3 to 5 need the machine of the target** — a package built for another
-# platform can be looked at here, not run here.
+# **The machine decides how much of it it can do** — a machine with the
+# target's toolchain can *link* (steps 2, 4, 6); only the target's machine
+# can *run* it (steps 3, 5). **The link plan** (`scripts/link-plan.tsv`) says
+# which machine has the target's toolchain: a Linux machine links a macOS
+# package with zig, a Mac links it with Apple's clang.
+#
+# **A step that was not done is not a step that passed.** The summary says
+# how many of the six were done, and so does the exit code: `0` — all six
+# passed, `1` — one of them failed, `2` — some of them were not done here.
 check_package() {
   # **Its own name** — a function called below loops over directories under
   # the name `dir`, and a loop variable is the caller's variable until the
   # function returns.
   local package_dir="$1"
   local failed=0
+  local done_steps=0
+  local total_steps=6
   local notes=()
+  # **The steps, as they came out** — the machine and the world can read
+  # them: the manifest carries them, so a package that was checked halfway
+  # says so.
+  local step_ids=() step_status=() step_why=()
 
-  # **The machine** — what this machine can build and run: the target's own
-  # triple, or the other architecture of the same platform on a Mac (Rosetta
-  # runs it), or nothing.
-  local machine="none"
+  # **What this machine can do** — link the target, or run it.
+  local can_link="no" can_run="no"
   local arch_flags=() runner=""
+  local plan plan_c plan_flags plan_probe
+  if plan="$(link_plan_row "$target")"; then
+    can_link="yes"
+    IFS=$'\t' read -r plan_c plan_flags plan_probe <<< "$plan"
+  else
+    plan_c="" plan_flags="" plan_probe=""
+  fi
   if [[ "$target" == "$host" ]]; then
-    machine="machine"
+    can_run="yes"
   elif [[ "${target#*-}" == "${host#*-}" && "$target" == *apple-darwin ]]; then
-    machine="rosetta"
+    # **The other architecture of this platform** — Rosetta runs it.
+    can_run="yes"
     case "$target" in
       x86_64-apple-darwin) arch_flags=(-arch x86_64); runner="arch -x86_64" ;;
       aarch64-apple-darwin) arch_flags=(-arch arm64) ;;
     esac
   fi
 
-  pass() { printf '  ok   %s\n' "$1"; notes+=("ok   $1"); }
-  fail() { printf '  FAIL %s\n' "$1" >&2; notes+=("FAIL $1"); failed=$((failed + 1)); }
-  skip() { printf '  --   %s\n' "$1"; notes+=("--   $1"); }
+  pass() {
+    printf '  ok   %s\n' "$1"
+    notes+=("ok   $1")
+    step_ids+=("$2"); step_status+=("pass"); step_why+=("")
+    done_steps=$((done_steps + 1))
+  }
+  fail() {
+    printf '  FAIL %s\n' "$1" >&2
+    notes+=("FAIL $1")
+    step_ids+=("$2"); step_status+=("fail"); step_why+=("")
+    failed=$((failed + 1))
+  }
+  skip() {
+    printf '  --   %s\n' "$1"
+    notes+=("--   $1")
+    step_ids+=("$2"); step_status+=("skipped"); step_why+=("$3")
+  }
 
   echo "=== the checklist"
 
@@ -1367,9 +910,9 @@ check_package() {
   local library="$package_dir/$(archive_name duckdb_static)"
   [[ -f "$library" ]] || missing+=("$(basename "$library")")
   if [[ ${#missing[@]} -eq 0 ]]; then
-    pass "the package has every file a product needs"
+    pass "the package has every file a product needs" "files"
   else
-    fail "the package is missing: ${missing[*]}"
+    fail "the package is missing: ${missing[*]}" "files"
   fi
 
   # **What is in it** — the analysis, not only the verdict.
@@ -1393,52 +936,40 @@ check_package() {
   # **What the package says it needs.**
   read_link_txt "$package_dir"
 
-  if [[ "$machine" == "none" ]]; then
-    # **A package for another platform** — it can be looked at here, not
-    # linked or run. The same command on a machine of that platform does
-    # the rest.
-    skip "the C probe links and runs — this machine is $host and the target is $target"
-    skip "the Rust probe links and runs — this machine is $host and the target is $target"
-    echo "  ⇒ run this command on a machine of $target for the rest of the checklist"
-    echo "=== the summary"
-    for line in "${notes[@]}"; do echo "  $line"; done
-    if [[ $failed -gt 0 ]]; then
-      echo "  $failed step(s) failed" >&2
-      return 1
-    fi
-    echo "  what could be checked here passed"
-    return 0
-  fi
-
-  # **2. the C probe links**
+  # **2. the C probe links** — the **target's** toolchain does this (the link
+  # plan says which), not the machine's own compiler.
   write_c_probe
   echo "--- the C probe"
   # **The architecture** — the other one of this platform, when the machine
   # has both (Rosetta runs the x86_64 one on an ARM64 Mac).
   link_extra=("${arch_flags[@]+"${arch_flags[@]}"}")
-  if [[ "$target" == *windows* ]]; then
+  if [[ "$can_link" != "yes" ]]; then
+    skip "the C probe links — this machine has no toolchain for $target" "c-link" "no toolchain for $target here"
+  elif [[ "$target" == *windows* ]]; then
     if link_trial_msvc "$work/verify.c" "$work/verify.exe"; then
-      pass "the C probe links on its own"
+      pass "the C probe links on its own" "c-link"
     else
-      fail "the C probe does not link"
+      fail "the C probe does not link" "c-link"
     fi
   else
-    if link_trial "$work/verify.c" "$work/verify"; then
-      pass "the C probe links on its own"
+    if trial_link "$work/verify.c" "$work/verify"; then
+      pass "the C probe links on its own" "c-link"
     else
-      fail "the C probe does not link"
+      fail "the C probe does not link" "c-link"
     fi
   fi
 
-  # **3. the C probe runs**
+  # **3. the C probe runs** — only the target's machine can run it.
   local program="verify"
   if [[ "$target" == *windows* ]]; then
     program="verify.exe"
   fi
-  if ( cd "$work" && $runner "$work/$program" "verify.parquet" > "$work/verify.log" 2>&1 ); then
-    pass "the C probe writes a Parquet file and reads it back"
+  if [[ "$can_run" != "yes" ]]; then
+    skip "the C probe runs — this machine is not a $target machine" "c-run" "run it on a $target machine"
+  elif ( cd "$work" && $runner "$work/$program" "verify.parquet" > "$work/verify.log" 2>&1 ); then
+    pass "the C probe writes a Parquet file and reads it back" "c-run"
   else
-    fail "the C probe does not run"
+    fail "the C probe does not run" "c-run"
     sed 's/^/    /' "$work/verify.log" | tail -20 >&2
   fi
 
@@ -1447,6 +978,11 @@ check_package() {
   # to, so the link is not the same one. And the probe takes the network
   # away first, so that a Parquet file that appears says the extension is in
   # the library and not that it was fetched.
+  #
+  # **Build it, then run it** — one command does both today, and a machine
+  # that cannot run the target cannot do the first half either. A Linux
+  # machine that builds for macOS can link the probe (zig links it) and
+  # cannot run it.
   echo "--- the Rust probe"
   # **The path as it is** — Git Bash turns a POSIX path into a Windows one
   # for the native program it starts, and a path it has already turned does
@@ -1457,24 +993,129 @@ check_package() {
   # **The target's own triple** — the program has to be built for the
   # package's architecture, not the machine's.
   local probe_target=()
-  if [[ "$machine" == "rosetta" ]]; then
+  if [[ "$target" != "$host" ]]; then
     probe_target=(--target "$target")
   fi
-  if DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
-      cargo run --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
+  # **The link environment** — the same one the product's own cross build
+  # uses: the linker that reads the package's archive format, and the
+  # framework stubs the product's Rust crates need.
+  local probe_env=()
+  if [[ "$plan_probe" == "zig" ]]; then
+    local stubs="$repo/scripts/macos-frameworks"
+    local triple dashed underscored
+    triple="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
+    dashed="$(echo "$target" | tr '[:upper:]' '[:lower:]')"
+    underscored="$(echo "$dashed" | tr '-' '_')"
+    probe_env=(
+      "CARGO_TARGET_${triple}_LINKER=$repo/scripts/zig-macos-linker.py"
+      "ZIG_LINK_TARGET=$target"
+      "RUSTFLAGS=-C link-arg=-F$stubs -C link-arg=-L$stubs -C link-arg=-lobjc"
+    )
+  fi
+  local probe_built="no"
+  if [[ "$can_link" != "yes" ]]; then
+    skip "the Rust probe links — this machine has no toolchain for $target" "rust-link" "no toolchain for $target here"
+  elif env DUCKDB_LIB_DIR="$probe_dir" DUCKDB_STATIC=1 \
+      "${probe_env[@]+"${probe_env[@]}"}" \
+      cargo build --quiet --manifest-path "$repo/scripts/package-probe/Cargo.toml" \
         "${probe_target[@]+"${probe_target[@]}"}" --target-dir "$work/probe-target" > "$work/probe.log" 2>&1; then
-    pass "a Rust program links the package the way a product does, and runs"
-    sed 's/^/    /' "$work/probe.log" | tail -4
+    pass "a Rust program links the package the way a product does" "rust-link"
+    probe_built="yes"
   else
-    fail "the Rust probe does not work"
+    fail "the Rust probe does not link" "rust-link"
     sed 's/^/    /' "$work/probe.log" | tail -20 >&2
+  fi
+
+  # **5. the Rust probe runs** — with nothing to download.
+  local probe_bin="package-probe"
+  if [[ "$target" == *windows* ]]; then
+    probe_bin="package-probe.exe"
+  fi
+  # **Where the artifact is** — cargo puts a program that is built for
+  # another target under that target's own directory, and one for the
+  # machine's own target next to the rest.
+  local probe_artifact="$work/probe-target/$target/debug/$probe_bin"
+  if [[ ! -f "$probe_artifact" ]]; then
+    probe_artifact="$work/probe-target/debug/$probe_bin"
+  fi
+  if [[ "$can_run" != "yes" ]]; then
+    skip "the Rust probe runs — this machine is not a $target machine" "rust-run" "run it on a $target machine"
+  elif [[ "$probe_built" != "yes" ]]; then
+    skip "the Rust probe runs — it did not link" "rust-run" "the probe did not link"
+  elif ( cd "$work" && PROBE_PACKAGE_DIR="$probe_dir" $runner "$probe_artifact" > "$work/probe-run.log" 2>&1 ); then
+    pass "the Rust probe runs with nothing to download" "rust-run"
+    sed 's/^/    /' "$work/probe-run.log" | tail -4
+  else
+    fail "the Rust probe does not work" "rust-run"
+    sed 's/^/    /' "$work/probe-run.log" | tail -20 >&2
+  fi
+
+  # **6. the archive is in the format the platform's linker reads** — Apple's
+  # linker refuses the GNU one ("multiple SYMDEF member files"), and rustc
+  # refuses it too ("unknown cpu architecture" — it reads the members to work
+  # out the dependencies).
+  echo "--- the archive"
+  local archive="$package_dir/$(archive_name duckdb_static)"
+  if [[ "$target" == *windows* ]]; then
+    skip "the archive is in the format the platform's linker reads — MSVC made it" "archive" "MSVC's own archive"
+  elif [[ "$target" == *apple* ]]; then
+    # **Apple's format** — the symbol table is the member `__.SYMDEF`, and
+    # there is no long-name member; the GNU format has the symbol index `/`
+    # and the long names `//`, and no `__.SYMDEF` at all.
+    local members
+    members="$(archive_members "$archive")"
+    if [[ -z "$members" ]]; then
+      fail "the archive cannot be read — its members are not known" "archive"
+    elif printf '%s\n' "$members" | grep -q '^//'; then
+      fail "the archive is in GNU's format — Apple's linker refuses it" "archive"
+    elif printf '%s\n' "$members" | grep -q '__.SYMDEF'; then
+      pass "the archive is in Apple's format" "archive"
+    else
+      fail "the archive has no symbol table member — it is not Apple's format" "archive"
+    fi
+  else
+    pass "the archive is in the format the platform's linker reads" "archive"
   fi
 
   echo "=== the summary"
   for line in "${notes[@]}"; do echo "  $line"; done
+  echo "  $done_steps of $total_steps steps done"
   if [[ $failed -gt 0 ]]; then
     echo "  $failed step(s) failed" >&2
+  fi
+  if [[ $done_steps -lt $total_steps ]]; then
+    echo "  ⇒ not done here: run this command on a machine of $target for the rest" >&2
+  fi
+
+  # **The record** — what happened, in a form the manifest can carry. It goes
+  # next to the package, so that it travels with it.
+  local json="$out/checklist-$target.json"
+  {
+    printf '{\n'
+    printf '  "target": "%s",\n' "$target"
+    printf '  "machine": "%s",\n' "$(host_identity)"
+    printf '  "done": %s,\n' "$done_steps"
+    printf '  "of": %s,\n' "$total_steps"
+    printf '  "steps": [\n'
+    local i
+    for i in "${!step_ids[@]}"; do
+      [[ "$i" -gt 0 ]] && printf ',\n'
+      printf '    {"step": "%s", "status": "%s"' "${step_ids[$i]}" "${step_status[$i]}"
+      if [[ -n "${step_why[$i]}" ]]; then
+        printf ', "why": "%s"' "${step_why[$i]}"
+      fi
+      printf '}'
+    done
+    printf '\n  ]\n}\n'
+  } > "$json"
+  echo "  the record: $json"
+
+  if [[ $failed -gt 0 ]]; then
     return 1
+  fi
+  if [[ $done_steps -lt $total_steps ]]; then
+    # **Not done is not passed** — the caller has to be able to tell.
+    return 2
   fi
   echo "  everything passed"
   return 0
@@ -1493,13 +1134,12 @@ check_tarball() {
     exit 1
   fi
   if [[ -n "$want" ]]; then
-    # **The httpfs variant** — the name carries a suffix the target does not.
-    target="${want%-httpfs}"
+    target="$want"
   else
     # **The target** — the file name says it: duckdb-<version>-<target>.tar.xz
     local name
     name="$(basename "$tarball")"
-    target="$(echo "$name" | sed -E 's/^duckdb-[0-9]+\.[0-9]+\.[0-9]+-//; s/-?httpfs\.tar\.xz$//; s/\.tar\.xz$//')"
+    target="$(echo "$name" | sed -E 's/^duckdb-[0-9]+\.[0-9]+\.[0-9]+-//; s/\.tar\.xz$//')"
   fi
   cross=0
   if [[ "$target" != "$host" ]]; then
@@ -1537,93 +1177,17 @@ verify_package() {
 if [[ "$mode" == "verify" ]]; then
   target="${3:-$target}"
   echo "the target: $target (the host is $host)"
-  verify_package "$target"
-  exit 0
+  rc=0
+  verify_package "$target" || rc=$?
+  exit "$rc"
 fi
 
 if [[ "$mode" == "check" ]]; then
-  check_tarball "${3:?the package to check}"
-  exit 0
+  rc=0
+  check_tarball "${3:?the package to check}" || rc=$?
+  exit "$rc"
 fi
 
-if [[ "$mode" == "cmake" ]]; then
-  # **The name** — this one has httpfs inside, and the amalgamation does not.
-  package_suffix="-httpfs"
-  build_with_cmake
-
-  # **The pieces** — the library, the extensions that are compiled in, the
-  # capabilities DuckDB builds, and the loader that registers them.
-  pieces=()
-  core="$(find_newest "$work/cmake" -name "$final_name")"
-  if [[ -z "$core" ]]; then
-    echo "the cmake build did not make the library" >&2
-    exit 1
-  fi
-  pieces+=("$core")
-
-  name=""
-  piece=""
-  for name in $compiled_in; do
-    piece="$(cmake_archive_for "$work/cmake" "$name")" || exit 1
-    pieces+=("$piece")
-    # **What is inside** — the capabilities are not extensions: they are
-    # things DuckDB calls for every database, like the built-in HTTP client.
-    if [[ "$piece" == *"_extension.a" ]]; then
-      features+=("$name")
-    fi
-  done
-
-  build_loader "$work/duckdb-src" "$work/cmake" "$pkg/$loader_name"
-
-  # **The ledger** — what each piece is worth. The capabilities are the
-  # surprise: the built-in HTTP client is a single header with a great deal
-  # of code in it.
-  echo "the pieces:"
-  piece_name=""
-  for piece_name in "${pieces[@]}" "$pkg/$loader_name"; do
-    printf '  %10d  %s\n' "$(wc -c < "$piece_name")" "$(basename "$piece_name")"
-  done
-
-  merge_into_one "$pkg/$final_name" "${pieces[@]}"
-
-  # **The debug information** — it is not wanted in a release.
-  strip_library "$pkg/$final_name"
-
-  # **The format the platform's linker reads.**
-  if [[ "$target" == *apple* ]]; then
-    to_darwin_archive "$pkg/$final_name"
-  fi
-
-  # **How to link** — the loader first (the linker drops what nothing asks
-  # for, and nothing asks for the registration), then the library, then what
-  # the library needs after it.
-  link_lines=("duckdb_static_extension_loader:whole" "duckdb_static:static")
-
-  collect_deps
-
-  # **The header** — the trial link needs it, and the package carries it.
-  cp "$work/duckdb-src/src/include/duckdb.h" "$pkg/duckdb.h"
-
-  # **The package has to link on its own** — a machine that has nothing but
-  # the package.
-  link_trial
-
-  # **The same passes** — the package says what the trial link did.
-  deps_lines=()
-  for line in "${link_lines[@]}"; do
-    case "$line" in
-      *:static) deps_lines+=("$line") ;;
-    esac
-  done
-  for pass in 1 2 3 4 5 6 7 8; do
-    for line in "${deps_lines[@]}"; do
-      link_lines+=("$line")
-    done
-  done
-
-  write_package "$work/duckdb-src/src/include/duckdb.h"
-  exit 0
-fi
 
 # **The functions in sections of their own** — DuckDB's amalgamation is one
 # .cpp, so the object file is one big `.text` and the linker can only keep
