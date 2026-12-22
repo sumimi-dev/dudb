@@ -75,11 +75,13 @@ jobs:
         include:
           - os: windows-latest
             name: windows x64
+            target: x86_64-pc-windows-msvc
             arch: x64
           # **The ARM64 one** — the architecture that was wrong once already
           # (an x64 build under an ARM64 name), so the suite runs there too.
           - os: windows-11-arm
             name: windows arm64
+            target: aarch64-pc-windows-msvc
             arch: arm64
     steps:
       - uses: actions/checkout@v4
