@@ -160,7 +160,7 @@ strip_library() {
   # **Its own** — a loop variable is the caller's variable until the
   # function returns.
   local dir
-  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+  for dir in "${RUSTUP_HOME:-$HOME/.rustup}"/toolchains/*/lib/rustlib/*/bin; do
     if [[ -x "$dir/llvm-strip" ]]; then
       tool="$dir/llvm-strip"
       break
@@ -170,7 +170,7 @@ strip_library() {
     *windows*)
       # **MSVC's own tools do not strip an archive.**
       if [[ -z "$tool" ]]; then
-        for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+        for dir in "${RUSTUP_HOME:-$HOME/.rustup}"/toolchains/*/lib/rustlib/*/bin; do
           if [[ -x "$dir/llvm-strip.exe" ]]; then
             tool="$dir/llvm-strip.exe"
             break
@@ -213,7 +213,7 @@ to_darwin_archive() {
   # **Its own** — a loop variable is the caller's variable until the
   # function returns, and the caller may be using the name.
   local dir
-  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+  for dir in "${RUSTUP_HOME:-$HOME/.rustup}"/toolchains/*/lib/rustlib/*/bin; do
     if [[ -x "$dir/llvm-ar" ]]; then
       ar="$dir/llvm-ar"
       break
@@ -1264,7 +1264,7 @@ setup_cross() {
   # **Its own** — a loop variable is the caller's variable until the
   # function returns, and the caller may be using the name.
   local dir
-  for dir in "$HOME"/.rustup/toolchains/*/lib/rustlib/*/bin; do
+  for dir in "${RUSTUP_HOME:-$HOME/.rustup}"/toolchains/*/lib/rustlib/*/bin; do
     if [[ -x "$dir/llvm-ar" ]]; then
       ar="$dir/llvm-ar"
       break
