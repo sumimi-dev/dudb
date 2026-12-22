@@ -695,9 +695,23 @@ if [[ "$target" == *windows* ]]; then
     aarch64-pc-windows-msvc) msvc_arch="arm64" ;;
     *) msvc_arch="x64" ;;
   esac
-  vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-  if [[ -x "$vswhere" ]]; then
-    MSVC="$("$vswhere" -latest -products '*' -find "VC/Tools/MSVC/*/bin/Host*/$msvc_arch" 2>/dev/null | head -1)"
+  # **The tools the runner set up** — the build used them (cl.exe comes
+  # from the PATH) ⇒ ⇒ ⇒ so the archiver and the linker are taken from
+  # there too ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ and Visual Studio's own list is the
+  # fallback ⇒ ⇒ ⇒ (an older installation has the ARM64 **cross** tools
+  # under HostX64, and those are not the ones the build used ⇒ ⇒ ⇒) ⇒ ⇒ ⇒.
+  local dir
+  for dir in $(echo "$PATH" | tr ':' '\n'); do
+    if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
+      MSVC="$dir"
+      break
+    fi
+  done
+  if [[ -z "$MSVC" ]]; then
+    vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+    if [[ -x "$vswhere" ]]; then
+      MSVC="$("$vswhere" -latest -products '*' -find "VC/Tools/MSVC/*/bin/Host*/$msvc_arch" 2>/dev/null | head -1)"
+    fi
   fi
   if [[ -z "$MSVC" ]]; then
     # **Its own** — a loop variable is the caller's variable until the
@@ -722,7 +736,12 @@ if [[ "$target" == *windows* ]]; then
   # target machine type 'ARM64'" ⇒ ⇒ ⇒) ⇒ ⇒ ⇒ so the path is read here ⇒
   # ⇒ ⇒ ⇒ ⇒ ⇒ and a wrong one is an error ⇒ ⇒ ⇒ ⇒ ⇒ ⇒.
   msvc_path="$(echo "$MSVC" | tr '\\' '/')"
-  case "${msvc_path##*/}" in
+  msvc_arch_of="$(basename "${msvc_path##*/}")"
+  case "$(echo "$msvc_arch_of" | tr 'A-Z' 'a-z')" in
+    arm64 | aarch64) msvc_arch_of="arm64" ;;
+    x64 | amd64 | x86_64) msvc_arch_of="x64" ;;
+  esac
+  case "$msvc_arch_of" in
     "$msvc_arch") ;;
     *)
       echo "the MSVC tools are for another architecture: $MSVC (the target needs $msvc_arch)" >&2
