@@ -101,7 +101,6 @@ jobs:
       # ⇒ ⇒ so on Windows the install runs in the shell the runner sets up
       # ⇒ ⇒ ⇒ and only the fetch runs in bash.
       - name: The tool
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
         run: |
           cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
 
@@ -165,7 +164,6 @@ jobs:
       # ⇒ ⇒ so on Windows the install runs in the shell the runner sets up
       # ⇒ ⇒ ⇒ and only the fetch runs in bash.
       - name: The tool
-        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
         run: |
           cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
 
