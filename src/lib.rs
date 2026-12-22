@@ -13,3 +13,12 @@ pub mod output;
 pub mod serve;
 pub mod sql;
 pub mod validate;
+
+/// **The link instructions for the DuckDB that duckdbx compiled.**
+///
+/// The crate holds no code — what it holds is the instructions that say
+/// which library to link and in what order. They travel with the rlib, and
+/// a library that is not linked carries nothing ⇒ ⇒ ⇒ so the crate has to be
+/// **used** for its instructions to reach the binary ⇒ ⇒ ⇒.
+#[cfg(feature = "duckdb-prebuilt")]
+use duckdbx as _;

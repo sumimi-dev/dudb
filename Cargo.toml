@@ -22,23 +22,46 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-# DuckDB 2.0 is statically linked (bundled) so `cargo install dudb` gives one
-# self-contained binary. `parquet` and `json` are DuckDB extensions that the
-# amalgamation build can link in without cmake.
+# DuckDB 2.0 — **the version is pinned**, because the package that is linked
+# has to be the DuckDB the bindings are for.
 #
-# **The json one is a capability, not a weight** — dudb is a distribution for
-# agents, and `read_json` is one of the things they reach for. The product
-# does not use it (the JSON functions it uses are in DuckDB's core), but
-# dudb's users do.
-duckdb = { version = "1", default-features = false, features = [
-    "bundled",
-    "parquet",
-    "json",
-] }
+# **Two ways to get it, and they are exclusive.**
+#
+# `duckdb-static` compiles the amalgamation here (the `bundled` feature).
+# That is what `cargo install dudb` does, and it takes minutes — most of them
+# in the C++ of DuckDB.
+#
+# `duckdb-prebuilt` links the DuckDB that **duckdbx** compiled and published.
+# That is what the releases build, and it takes seconds.
+#
+# `parquet` and `json` are DuckDB extensions that the amalgamation build can
+# link in without cmake. **The json one is a capability, not a weight** —
+# dudb is a distribution for agents, and `read_json` is one of the things
+# they reach for. The product does not use it (the JSON functions it uses
+# are in DuckDB's core), but dudb's users do.
+#
+# **They are not in the prebuilt path.** The package has them compiled in;
+# the `duckdb` crate's `parquet` and `json` features are the *build* of them,
+# and they ask for `bundled` as well — the compilation this path avoids.
+duckdb = { version = "=1.20001.0", default-features = false }
+# The link instructions for the DuckDB that duckdbx published.
+duckdbx = { version = "0.1", git = "https://github.com/sumimi-dev/duckdbx", features = [
+    "prebuilt",
+], optional = true }
 # Lua drives the data generator (pqt gen) and the query linter's rules.
 mlua = { version = "0.12", features = ["lua54", "vendored", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[features]
+# **The default is the one that works on a machine with nothing but a
+# compiler** — `cargo install dudb` gives one self-contained binary.
+default = ["duckdb-static"]
+# **Compile DuckDB here.**
+duckdb-static = ["duckdb/bundled", "duckdb/parquet", "duckdb/json"]
+# **Link the DuckDB that duckdbx compiled.** It needs `DUCKDB_LIB_DIR` to
+# point at the package.
+duckdb-prebuilt = ["duckdbx"]
 
 [profile.release]
 opt-level = 3
