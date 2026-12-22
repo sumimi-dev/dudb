@@ -36,11 +36,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      # **The DuckDB** — the one duckdbx compiled and published. The tests
+      # link the same engine the release does, so a package that breaks them
+      # breaks the release too.
+      - name: The prebuilt DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+          export DUCKDB_LIB_DIR="$(duckdbx fetch --target x86_64-unknown-linux-gnu)"
+          echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
+          echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
+
       - name: The test
-        env:
-          CC: clang
-          CXX: clang++
-        run: cargo test --all
+        run: cargo test --locked --no-default-features --features duckdb-prebuilt --all
 
   binaries:
     name: The binary for ${{ matrix.name }}
@@ -65,15 +75,33 @@ jobs:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             name: dudb-linux-x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            name: dudb-linux-arm64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             name: dudb-windows-x64
+          # **The ARM64 one** — the runner is scarce, and the tools have to be
+          # the ARM64 ones: the x64 tools build x64 code under an ARM64 name.
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            name: dudb-windows-arm64
+            arch: arm64
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
+      # **The MSVC tools, for the architecture of the target** — the ARM64
+      # runner with the x64 tools builds x64 code under an ARM64 name, and
+      # the link says "library machine type 'x64' conflicts with target
+      # machine type 'ARM64'".
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch || 'x64' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -167,6 +195,18 @@ jobs:
           else
             tar -cJf "${{ matrix.name }}.tar.xz" "${{ matrix.name }}"
           fi
+
+      # **How big may it be?** — the same ruler duckdbx uses, and the same
+      # rule: over the line is a failure, not a note.
+      - name: The size
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="dist/${{ matrix.name }}/dudb"
+          if [ "${{ matrix.target }}" = "x86_64-pc-windows-msvc" ] || [ "${{ matrix.target }}" = "aarch64-pc-windows-msvc" ]; then
+            binary="dist/${{ matrix.name }}/dudb.exe"
+          fi
+          ./scripts/check-size.sh "$binary" "${{ matrix.target }}"
 
       - uses: actions/upload-artifact@v4
         with:

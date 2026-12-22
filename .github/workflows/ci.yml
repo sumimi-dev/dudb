@@ -38,6 +38,19 @@ jobs:
       # same compiler, the same flags: the functions in sections of their
       # own, and the linker dropping what nothing reaches. A test against a
       # different build proves nothing about the package.
+      # **The DuckDB** — the one duckdbx compiled and published. The tests
+      # link the same engine the release does, so a package that breaks them
+      # breaks the release too.
+      - name: The prebuilt DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+          export DUCKDB_LIB_DIR="$(duckdbx fetch --target x86_64-unknown-linux-gnu)"
+          echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
+          echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
+
       - name: The test
         env:
           CC: clang
@@ -45,7 +58,7 @@ jobs:
           CFLAGS: -ffunction-sections -fdata-sections -ffile-prefix-map=$GITHUB_WORKSPACE=.
           CXXFLAGS: -ffunction-sections -fdata-sections -ffile-prefix-map=$GITHUB_WORKSPACE=.
           RUSTFLAGS: -C link-arg=-Wl,--gc-sections --remap-path-prefix=$CARGO_HOME/registry=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/src
-        run: cargo test --all
+        run: cargo test --locked --no-default-features --features duckdb-prebuilt --all
 
   # **The same tests on Windows** — a platform is not covered by another one
   # running the same suite, and Windows is where the paths, the line endings
@@ -81,10 +94,22 @@ jobs:
         with:
           arch: ${{ matrix.arch }}
 
+      # **The DuckDB** — the one duckdbx compiled and published, for this
+      # architecture.
+      - name: The prebuilt DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+          export DUCKDB_LIB_DIR="$(duckdbx fetch --target ${{ matrix.target }})"
+          echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
+          echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
+
       # **Not bash** — Git Bash puts its own `/usr/bin` first, and `link.exe`
       # then resolves to GNU's `link`, which is not the linker.
       - name: The test
-        run: cargo test --all
+        run: cargo test --locked --no-default-features --features duckdb-prebuilt --all
 
   # **The macOS binary, cross-built** — the release builds it that way (the
   # macOS runners are scarce: one waited thirteen hours for one), so the CI
@@ -125,8 +150,26 @@ jobs:
       - name: The Apple Rust target
         run: rustup target add ${{ matrix.target }}
 
+      # **The DuckDB** — the one duckdbx compiled and published, for this
+      # target.
+      - name: The prebuilt DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+          export DUCKDB_LIB_DIR="$(duckdbx fetch --target ${{ matrix.target }})"
+          echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
+          echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
+
       - name: The build
-        run: ./scripts/macos-cross-build.sh ${{ matrix.target }}
+        run: ./scripts/macos-cross-build.sh ${{ matrix.target }} --no-default-features --features duckdb-prebuilt
+
+      # **How big may it be?** — the same ruler duckdbx uses, and the same
+      # rule: over the line is a failure, not a note.
+      - name: The size
+        shell: bash
+        run: ./scripts/check-size.sh "target/${{ matrix.target }}/release/dudb" "${{ matrix.target }}"
 
       # **It is a macOS binary** — and not one that carries the build
       # machine's paths.
