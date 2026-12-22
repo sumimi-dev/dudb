@@ -700,10 +700,13 @@ if [[ "$target" == *windows* ]]; then
   # there too ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ and Visual Studio's own list is the
   # fallback ⇒ ⇒ ⇒ (an older installation has the ARM64 **cross** tools
   # under HostX64, and those are not the ones the build used ⇒ ⇒ ⇒) ⇒ ⇒ ⇒.
-  local dir
-  for dir in $(echo "$PATH" | tr ':' '\n'); do
-    if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
-      MSVC="$dir"
+  # **Its own name** — this is the top level of the script, not a
+  # function, so there is no `local` here ⇒ ⇒ ⇒ and a loop variable named
+  # `dir` would be the one every function below uses ⇒ ⇒ ⇒.
+  msvc_dir=""
+  for msvc_dir in $(echo "$PATH" | tr ':' '\n'); do
+    if [[ -f "$msvc_dir/link.exe" && -f "$msvc_dir/lib.exe" ]]; then
+      MSVC="$msvc_dir"
       break
     fi
   done
