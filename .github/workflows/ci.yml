@@ -96,11 +96,19 @@ jobs:
 
       # **The DuckDB** — the one duckdbx compiled and published, for this
       # architecture.
+      # **The tool** — `cargo install` builds a Rust binary, and Git Bash has
+      # its own `link` (the coreutils one) and it comes first on the PATH ⇒
+      # ⇒ ⇒ so on Windows the install runs in the shell the runner sets up
+      # ⇒ ⇒ ⇒ and only the fetch runs in bash.
+      - name: The tool
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        run: |
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+
       - name: The prebuilt DuckDB
         shell: bash
         run: |
           set -euo pipefail
-          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
           export DUCKDB_LIB_DIR="$(duckdbx fetch --target ${{ matrix.target }})"
           echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
           echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
@@ -152,11 +160,19 @@ jobs:
 
       # **The DuckDB** — the one duckdbx compiled and published, for this
       # target.
+      # **The tool** — `cargo install` builds a Rust binary, and Git Bash has
+      # its own `link` (the coreutils one) and it comes first on the PATH ⇒
+      # ⇒ ⇒ so on Windows the install runs in the shell the runner sets up
+      # ⇒ ⇒ ⇒ and only the fetch runs in bash.
+      - name: The tool
+        shell: ${{ runner.os == 'Windows' && 'pwsh' || 'bash' }}
+        run: |
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+
       - name: The prebuilt DuckDB
         shell: bash
         run: |
           set -euo pipefail
-          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
           export DUCKDB_LIB_DIR="$(duckdbx fetch --target ${{ matrix.target }})"
           echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
           echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
