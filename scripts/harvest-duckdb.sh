@@ -715,6 +715,20 @@ if [[ "$target" == *windows* ]]; then
     exit 1
   fi
   echo "the MSVC tools are in $MSVC"
+  # **The architecture of the tools** — the ones on the PATH are the ones the
+  # runner set up, and they are not always the ones the target needs ⇒ ⇒ ⇒
+  # (an ARM64 runner with the x64 tools builds x64 code under an ARM64 name
+  # ⇒ ⇒ ⇒ and the link says "library machine type 'x64' conflicts with
+  # target machine type 'ARM64'" ⇒ ⇒ ⇒) ⇒ ⇒ ⇒ so the path is read here ⇒
+  # ⇒ ⇒ ⇒ ⇒ ⇒ and a wrong one is an error ⇒ ⇒ ⇒ ⇒ ⇒ ⇒.
+  msvc_path="$(echo "$MSVC" | tr '\\' '/')"
+  case "${msvc_path##*/}" in
+    "$msvc_arch") ;;
+    *)
+      echo "the MSVC tools are for another architecture: $MSVC (the target needs $msvc_arch)" >&2
+      exit 1
+      ;;
+  esac
   triple="$(echo "$target" | tr '[:lower:]-' '[:upper:]_')"
   export "CARGO_TARGET_${triple}_LINKER=$MSVC/link.exe"
 fi

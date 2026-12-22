@@ -64,12 +64,23 @@ jobs:
               "aarch64-apple-darwin": True,
               "x86_64-apple-darwin": True,
           }
+          # **The architecture of the target** — the Windows runners have the
+          # tools of their own architecture, and the target is not always it.
+          arch_for = {
+              "x86_64-pc-windows-msvc": "x64",
+              "aarch64-pc-windows-msvc": "arm64",
+          }
           wanted = [t for t in sys.argv[1].split(",") if t] or list(runner_for)
           unknown = [t for t in wanted if t not in runner_for]
           if unknown:
               sys.exit(f"no runner for {unknown}")
           include = [
-              {"target": t, "os": runner_for[t], "cross": cross_for.get(t, False)}
+              {
+                  "target": t,
+                  "os": runner_for[t],
+                  "cross": cross_for.get(t, False),
+                  "arch": arch_for.get(t, ""),
+              }
               for t in wanted
           ]
           print("matrix=" + json.dumps({"include": include}))
@@ -134,8 +145,15 @@ jobs:
 
       # **The MSVC tools** — `lib.exe` is not on the PATH of a plain shell,
       # and the script merges two libraries with it.
+      # **The MSVC tools for the architecture of the target** — the runner
+      # sets up the x64 tools by default ⇒ ⇒ ⇒ and an ARM64 runner with them
+      # builds x64 code under an ARM64 name ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ (the link says
+      # "library machine type 'x64' conflicts with target machine type
+      # 'ARM64'") ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒.
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
+        with:
+          arch: ${{ matrix.arch }}
 
       # **The LLVM tools** — `llvm-strip` is how the debug information comes
       # out of the Windows archive: MSVC's own tools do not strip an archive,
@@ -144,38 +162,6 @@ jobs:
       - name: The LLVM tools
         if: runner.os == 'Windows'
         run: rustup component add llvm-tools
-
-      # **The TLS libraries** — httpfs needs OpenSSL and libcurl, and the
-      # product is one file to deploy ⇒ ⇒ ⇒ so they have to be the static
-      # ones ⇒ ⇒ ⇒ the packages ship both.
-      #
-      # **The ones libcurl needs** — its static archive is not alone: it
-      # wants zlib, nghttp2, idn2, psl, brotli and zstd. On Linux those are
-      # the platform's, so the *shared* ones are what the product's link
-      # asks for — and the development packages are what put them there.
-      - name: OpenSSL and libcurl, statically
-        if: runner.os == 'Linux' && inputs.mode == 'cmake'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libssl-dev libcurl4-openssl-dev \
-            zlib1g-dev libnghttp2-dev libnghttp3-dev libidn2-dev libpsl-dev \
-            libbrotli-dev libzstd-dev libkrb5-dev libldap2-dev \
-            libssh2-1-dev nettle-dev libgmp-dev libicu-dev librtmp-dev \
-            libunistring-dev libcrypt-dev
-          # **The ones the closure reaches** — GnuTLS (which LDAP wants),
-          # and what GnuTLS wants. Each one on its own, so that a name the
-          # platform does not have does not stop the rest.
-          for pkg in libgnutls28-dev libp11-kit-dev libtasn1-6-dev \
-            libkeyutils1-dev libsasl2-modules-dev libcom-err-dev; do
-            sudo apt-get install -y "$pkg" || echo "  $pkg is not there"
-          done
-
-      # **The TLS libraries** — httpfs needs OpenSSL and libcurl, and on
-      # macOS Homebrew has them (with the static archives, which is what
-      # the product needs: one file to deploy).
-      - name: OpenSSL and libcurl
-        if: runner.os == 'macOS' && inputs.mode == 'cmake'
-        run: brew install openssl curl
 
       # **bash** — the default shell on a Windows runner is PowerShell, and
       # the script is a shell script.
