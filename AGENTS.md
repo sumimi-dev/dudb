@@ -17,7 +17,6 @@ has to pass before it is published**, and what a product may assume about it.
 ```bash
 # A package that was just built (the build runs it by itself).
 ./scripts/harvest-duckdb.sh out cc          # the amalgamation (the default)
-./scripts/harvest-duckdb.sh out cmake       # DuckDB's own build, with httpfs inside
 
 # A package from a file (what you have after a build).
 ./scripts/harvest-duckdb.sh out check out/duckdb-2.0.1-aarch64-apple-darwin.tar.xz
@@ -35,19 +34,36 @@ The steps, and what each one proves:
 | 3 | **the C probe runs** | it writes a Parquet file and reads it back, and it installs and loads the extension that is *not* inside the library |
 | 4 | **the Rust probe links** | **the product's side**: rustc puts a static library inside its own archive unless it is told not to, so a Rust link is not the C one |
 | 5 | **the Rust probe runs** | **with the network taken away** (no auto-install, no auto-load, an empty extension directory) — so a Parquet file that appears says the extension is *in the library*, and not that it was fetched |
+| 6 | **the archive is in the format the platform's linker reads** | Apple's linker refuses the GNU one ("multiple SYMDEF member files"), and rustc refuses it too ("unknown cpu architecture") |
 
-Steps 3 to 5 need the machine of the target. A package built for another
-platform can be looked at here, not run here: the Apple targets are cross-built
-on a Linux machine (the macOS runners are scarce — one waited thirteen hours
-for one), so their checklist runs on a Mac, with the same command.
+**The machine decides how much of it it can do.** A machine with the
+**target's** toolchain can *link* (steps 2, 4, 6); only the target's machine
+can *run* it (steps 3, 5). **The link plan** (`scripts/link-plan.tsv`) says
+which machine has the target's toolchain: a Linux machine links a macOS
+package with **zig** (it carries the macOS headers, `libSystem.tbd` and its
+own libc++), a Mac links it with Apple's clang, and a combination that is
+not in the table is an **error** — never the machine's own compiler.
+
+**A step that was not done is not a step that passed.** The summary says how
+many of the six were done, and so does the exit code: `0` — all six passed,
+`1` — one of them failed, `2` — some of them were not done here. The CI
+reads `2` as "linked, not run" and says so in the warning and in the
+manifest.
 
 **Where each platform's checklist runs**
 
 | platform | where | what runs there |
 |---|---|---|
-| Linux x86_64 / arm64 | CI (`ubuntu-latest`, `ubuntu-24.04-arm`) | the whole checklist |
+| Linux x86_64 | CI (`ubuntu-latest`), and a container | the whole checklist |
+| Linux arm64 | CI (`ubuntu-24.04-arm`) | the whole checklist |
 | Windows x86_64 / arm64 | CI (`windows-latest`, `windows-11-arm`) | the whole checklist |
-| macOS arm64 / x86_64 | a Mac | the whole checklist — **both architectures**: a Mac builds for the other one of its own platform and Rosetta runs it (the build itself is cross-built on Linux, so that machine can only look at the package) |
+| macOS arm64 / x86_64 | **a Mac** | the whole checklist — **both architectures**: a Mac builds for the other one of its own platform and Rosetta runs it |
+
+The macOS packages are **cross-built on a Linux runner** (the macOS runners
+are scarce — one waited thirteen hours for one) and there they are linked,
+not run: the checklist's steps 1, 2, 4 and 6. The two running steps happen
+on a Mac, with the same command. The package is published either way, and
+the manifest says which steps were done where.
 
 **The command is the same everywhere** — the target comes from the package's
 name, and the machine works out what it can do with it.
@@ -63,7 +79,7 @@ drift apart.
 
 - **A query that works is not the same as the capability being in the library.**
   DuckDB downloads an extension it is missing, at run time, and then the query
-  works. Steps 3 to 5 take the download away first.
+  works. Step 5 takes the download away first.
 - **The C probe is not the product's side.** A C program links the archive the
   way `cc` does; a product links it the way `rustc` does. That is why there
   are two probes.
@@ -78,8 +94,9 @@ drift apart.
 ### When a step fails
 
 - **the package does not link** — the linker's own words are printed. What is
-  missing is either in the package (it should be in `deps/`) or on the
-  platform.
+  missing is either in the package or on the platform. **The linker is the
+  target's** (the link plan) ⇒ ⇒ ⇒ so a failure here means the package is
+  wrong, not that the machine used the wrong compiler.
 - **the Rust probe does not work** — the probe's output is printed. Most often
   this is the product's link rules having moved (see above), and the fix is in
   `scripts/package-probe/build.rs`.
@@ -90,17 +107,17 @@ drift apart.
 
 ## The build
 
-**Two ways to build it**
+**One way to build it**
 
 - `cc` — the amalgamation the `duckdb` crate compiles. This is dudb's own
-  build, and it is the default. `parquet`, `json` and `core_functions` are in
-  it.
-- `cmake` — DuckDB's own build. **The only way to have httpfs inside**: the
-  extension is not in the source tree (it lives in its own repository), and the
-  amalgamation has no room for it.
+  build. `parquet`, `json` and `core_functions` are in it.
 
-**Two variants of the package** — the plain one, and the `-httpfs` one (the
-cmake build). They are published side by side.
+**There was a second way** — DuckDB's own build, with `httpfs` inside it. It
+is gone: it cannot be cross-compiled to macOS (cmake needs a macOS toolchain,
+and the archive it made was a Linux one in Apple's format), nobody asked for
+it, and it was the only thing that needed the framework and the closure
+machinery that broke the packaging. The product fetches the extension it
+needs at run time, which is what it did before.
 
 **The compiler is the platform's own** — the library has to match the platform
 the official extensions are built with (libc++ on macOS, libstdc++ on Linux,
