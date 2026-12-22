@@ -711,23 +711,6 @@ if [[ "$target" == *windows* ]]; then
     fi
   done
   if [[ -z "$MSVC" ]]; then
-    vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
-    if [[ -x "$vswhere" ]]; then
-      MSVC="$("$vswhere" -latest -products '*' -find "VC/Tools/MSVC/*/bin/Host*/$msvc_arch" 2>/dev/null | head -1)"
-    fi
-  fi
-  if [[ -z "$MSVC" ]]; then
-    # **Its own** — a loop variable is the caller's variable until the
-    # function returns, and the caller may be using the name.
-    local dir
-    for dir in $(echo "$PATH" | tr ':' '\n'); do
-      if [[ -f "$dir/link.exe" && -f "$dir/lib.exe" ]]; then
-        MSVC="$dir"
-        break
-      fi
-    done
-  fi
-  if [[ -z "$MSVC" ]]; then
     echo "the MSVC tools are not on the PATH — the Windows image has them in the developer command prompt" >&2
     exit 1
   fi
