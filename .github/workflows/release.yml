@@ -108,6 +108,23 @@ jobs:
         if: matrix.cross == true
         run: rustup target add ${{ matrix.target }}
 
+      # **The DuckDB** — the one duckdbx compiled and published.
+      #
+      # **The tool that takes a package** reads the DuckDB version from this
+      # repository's lock file, takes the bytes, and checks them against the
+      # hash the release says they have. A release that quietly compiled its
+      # own DuckDB is not the release that was meant ⇒ ⇒ ⇒ so there is no
+      # fallback here ⇒ ⇒ ⇒.
+      - name: The prebuilt DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+          export DUCKDB_LIB_DIR="$(duckdbx fetch --target ${{ matrix.target }})"
+          echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
+          echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
+
       - name: Build
         shell: bash
         env:
@@ -129,9 +146,9 @@ jobs:
           export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo --remap-path-prefix=${GITHUB_WORKSPACE:-$PWD}=/src"
 
           if [ "${{ matrix.cross }}" = "true" ]; then
-            ./scripts/macos-cross-build.sh ${{ matrix.target }}
+            ./scripts/macos-cross-build.sh ${{ matrix.target }} --no-default-features --features duckdb-prebuilt
           else
-            cargo build --release --locked --target ${{ matrix.target }}
+            cargo build --release --locked --no-default-features --features duckdb-prebuilt --target ${{ matrix.target }}
           fi
 
       - name: Package
