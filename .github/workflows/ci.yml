@@ -2,6 +2,9 @@ name: CI
 
 on:
   push:
+  # **By hand** — to re-run the checks against a new prerelease of the
+  # upstream without a commit.
+  workflow_dispatch:
     branches: [main]
   pull_request:
 
