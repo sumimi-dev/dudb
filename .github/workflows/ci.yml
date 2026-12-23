@@ -65,6 +65,38 @@ jobs:
   # and the extension list are their own. (macOS is run on the machine that
   # builds it: the macOS runners are scarce, and the release cross-builds
   # them.)
+  # **The tests on the ARM64 Linux** — the other architecture of the
+  # platform the product is built for. A platform that is not covered by
+  # another one running the same suite is not covered.
+  linux-arm64:
+    name: the tests (linux arm64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # **The engine** — the one duckdbx compiled and published, for this
+      # architecture.
+      - name: The tool
+        run: cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+
+      - name: The prebuilt DuckDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DUCKDB_LIB_DIR="$(duckdbx fetch --prerelease --target aarch64-unknown-linux-gnu)"
+          echo "the prebuilt DuckDB is in $DUCKDB_LIB_DIR"
+          echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
+          echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
+
+      - name: The test
+        run: cargo test --locked --no-default-features --features duckdb-prebuilt --all
+
+
   windows:
     name: the tests (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
