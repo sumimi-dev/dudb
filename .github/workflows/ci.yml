@@ -120,6 +120,69 @@ jobs:
       - name: The test
         run: cargo test --locked --no-default-features --features duckdb-prebuilt --all
 
+  # **The upstream's contract** — the tests that belong to duckdbx, run
+  # against the package this repository links.
+  #
+  # **Why this job exists.** A downstream that links the last *release* of
+  # the upstream says nothing about the upstream's health ⇒ ⇒ ⇒ a green
+  # downstream beside a red upstream is not a healthy downstream ⇒ ⇒ ⇒.
+  # So this one takes the **prerelease** — the build the upstream's main
+  # branch made — and runs the upstream's own tests against it ⇒ ⇒ ⇒.
+  upstream:
+    name: The upstream's contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # **The upstream's commit** — the one this repository's lock file
+      # depends on.
+      - name: The upstream's commit
+        id: upstream_commit
+        run: |
+          set -euo pipefail
+          commit="$(grep -A3 'name = "duckdbx"' Cargo.lock | grep 'source = "git' | sed -E 's/.*#([a-f0-9]+)".*/\1/')"
+          echo "the upstream's commit: $commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      # **The upstream, at that commit** — not its main: the dependency is
+      # pinned, and the contract is the one that comes with it.
+      - uses: actions/checkout@v4
+        with:
+          repository: sumimi-dev/duckdbx
+          path: duckdbx
+          ref: ${{ steps.upstream_commit.outputs.commit }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: The tool
+        run: cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
+
+      # **The package the upstream's main branch made** — the prerelease.
+      - name: The prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --repo sumimi-dev/duckdbx --limit 30 --json tagName,isPrerelease \
+            --jq '[.[] | select(.isPrerelease)][0].tagName')"
+          if [ -z "$tag" ]; then
+            echo "the upstream has no prerelease — nothing has been published from its main branch" >&2
+            exit 1
+          fi
+          echo "the prerelease: $tag"
+          mkdir -p out
+          gh release download "$tag" --repo sumimi-dev/duckdbx --pattern "*x86_64-unknown-linux-gnu.tar.xz" --dir out
+
+      # **The upstream's own tests, against that package.**
+      - name: The upstream's capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="$(ls out/duckdb-*.tar.xz | head -1)"
+          ./duckdbx/scripts/test-capabilities.sh "$package" x86_64-unknown-linux-gnu
+
   # **The macOS binary, cross-built** — the release builds it that way (the
   # macOS runners are scarce: one waited thirteen hours for one), so the CI
   # has to build it that way too. A Linux box with zig does it.
