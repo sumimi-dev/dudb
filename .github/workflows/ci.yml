@@ -197,11 +197,23 @@ jobs:
 
       # **The upstream, at that commit** — not its main: the dependency is
       # pinned, and the contract is the one that comes with it.
+      #
+      # **And main, when that commit is gone** — the upstream rewrites its
+      # history (it did), and a commit that is not there any more is a
+      # checkout that fails ⇒ ⇒ ⇒ not a test that fails ⇒ ⇒ ⇒.
       - uses: actions/checkout@v4
         with:
           repository: sumimi-dev/duckdbx
           path: duckdbx
           ref: ${{ steps.upstream_commit.outputs.commit }}
+          continue-on-error: true
+
+      - name: The upstream, on its main
+        if: failure()
+        uses: actions/checkout@v4
+        with:
+          repository: sumimi-dev/duckdbx
+          path: duckdbx
 
       - uses: dtolnay/rust-toolchain@stable
 

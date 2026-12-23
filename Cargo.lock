@@ -516,7 +516,7 @@ dependencies = [
 [[package]]
 name = "duckdbx"
 version = "0.1.0"
-source = "git+https://github.com/sumimi-dev/duckdbx#91c29170c10b5918fc0bca7fc92b7bbe5c50b5d9"
+source = "git+https://github.com/sumimi-dev/duckdbx#caf0b3ae5ff5c1380c3e1d6a34086bead856b751"
 dependencies = [
  "duckdb",
 ]
