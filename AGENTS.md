@@ -42,9 +42,15 @@ cargo build --release --no-default-features --features duckdb-prebuilt
 - **`DUCKDB_LIB_DIR` has to be set before cargo starts** — the bindings crate
   reads it in its own build script, and a build script cannot set an
   environment variable for another crate's build script.
-- **The crate has to be used.** `src/lib.rs` has `use duckdbx as _;` — the
+- **The crate has to be used.** `src/lib.rs` has `use duckdb as _;` — the
   link instructions travel with the rlib, and a library that is not linked
-  carries nothing.
+  carries nothing. **The dependency is called `duckdb`** and the package
+  behind it is `duckdbx` ⇒ ⇒ ⇒ so using DuckDB and linking the engine are
+  one act, and there is no crate to forget ⇒ ⇒ ⇒.
+- **An example is its own crate** — it does not use the package's library
+  unless it says so ⇒ ⇒ ⇒ so it is the shape that does not get the link
+  instructions ⇒ ⇒ ⇒ `examples/duckdb.rs` is that shape, and `cargo test
+  --all` builds it on every platform ⇒ ⇒ ⇒.
 
 ---
 

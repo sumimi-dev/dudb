@@ -43,11 +43,13 @@ clap = { version = "4", features = ["derive"] }
 # **They are not in the prebuilt path.** The package has them compiled in;
 # the `duckdb` crate's `parquet` and `json` features are the *build* of them,
 # and they ask for `bundled` as well — the compilation this path avoids.
-duckdb = { version = "=1.20001.0", default-features = false }
-# The link instructions for the DuckDB that duckdbx published.
-duckdbx = { version = "0.1", git = "https://github.com/sumimi-dev/duckdbx", features = [
-    "prebuilt",
-], optional = true }
+# **The bindings, through the crate that carries the link instructions.**
+#
+# The dependency is called `duckdb` because that is what the code says; the
+# package behind it is `duckdbx`. One crate, one act: a program that uses
+# DuckDB links the crate that says how the engine is linked — and then it
+# cannot forget, because there is nothing else to depend on.
+duckdb = { version = "0.1", package = "duckdbx", git = "https://github.com/sumimi-dev/duckdbx", default-features = false }
 # Lua drives the data generator (pqt gen) and the query linter's rules.
 mlua = { version = "0.12", features = ["lua54", "vendored", "serde"] }
 serde = { version = "1", features = ["derive"] }
@@ -61,7 +63,7 @@ default = ["duckdb-static"]
 duckdb-static = ["duckdb/bundled", "duckdb/parquet", "duckdb/json"]
 # **Link the DuckDB that duckdbx compiled.** It needs `DUCKDB_LIB_DIR` to
 # point at the package.
-duckdb-prebuilt = ["duckdbx"]
+duckdb-prebuilt = ["duckdb/prebuilt"]
 
 [profile.release]
 opt-level = 3

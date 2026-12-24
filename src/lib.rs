@@ -20,5 +20,9 @@ pub mod validate;
 /// which library to link and in what order. They travel with the rlib, and
 /// a library that is not linked carries nothing ⇒ ⇒ ⇒ so the crate has to be
 /// **used** for its instructions to reach the binary ⇒ ⇒ ⇒.
+///
+/// **The dependency is called `duckdb`** (the package behind it is
+/// `duckdbx`) ⇒ ⇒ ⇒ so this line says the same thing as the code above it
+/// ⇒ ⇒ ⇒ and there is no crate to forget to depend on.
 #[cfg(feature = "duckdb-prebuilt")]
-use duckdbx as _;
+use duckdb as _;

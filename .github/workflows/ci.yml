@@ -59,6 +59,26 @@ jobs:
           echo "DUCKDB_LIB_DIR=$DUCKDB_LIB_DIR" >> "$GITHUB_ENV"
           echo "DUCKDB_STATIC=1" >> "$GITHUB_ENV"
 
+      # **The shapes of a consumer** — the ways a downstream program can
+      # depend on the crate that carries the link instructions, and what each
+      # one is supposed to do.
+      #
+      # **The script comes from the version this package depends on** — the
+      # revision in the lock file, not the head of the repository.
+      - name: Every shape of a consumer behaves as documented
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev="$(awk '/^name = "duckdbx"/{found=1} found && /^source = "git/{print; exit}' Cargo.lock | sed -E 's/.*#([0-9a-f]+)".*/\1/')"
+          if [ -z "$rev" ]; then
+            echo "the lock file does not say which duckdbx this is" >&2
+            exit 1
+          fi
+          echo "the duckdbx of this build: $rev"
+          git clone --quiet https://github.com/sumimi-dev/duckdbx "$RUNNER_TEMP/duckdbx"
+          git -C "$RUNNER_TEMP/duckdbx" checkout --quiet "$rev"
+          "$RUNNER_TEMP/duckdbx/scripts/test-consumer-contract.sh" "$DUCKDB_LIB_DIR"
+
       - name: The test
         env:
           CC: clang
