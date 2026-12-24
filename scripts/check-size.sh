@@ -18,8 +18,24 @@ target="${2:?usage: check-size.sh <binary> <target>}"
 # **The table** — from duckdbx, which owns it.
 table="$(mktemp)"
 trap 'rm -f "$table"' EXIT
-curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 120 \
-  "https://raw.githubusercontent.com/sumimi-dev/duckdbx/main/scripts/size-limits.tsv" > "$table"
+# **Two doors, because one of them has been down** — the raw file on
+# githubusercontent answered 503 to a job that had nothing else wrong
+# (measured), and a job that is red because a CDN is red is a job that
+# teaches nothing. The API is the same file on another service.
+fetched="no"
+for url in \
+  "https://raw.githubusercontent.com/sumimi-dev/duckdbx/main/scripts/size-limits.tsv" \
+  "https://api.github.com/repos/sumimi-dev/duckdbx/contents/scripts/size-limits.tsv"; do
+  if curl -fsSL --http1.1 --retry 3 --retry-all-errors --connect-timeout 30 --max-time 120 \
+    -H "Accept: application/vnd.github.raw" "$url" > "$table" 2>/dev/null && [ -s "$table" ]; then
+    fetched="yes"
+    break
+  fi
+done
+if [ "$fetched" != "yes" ]; then
+  echo "the size limits could not be read — neither door answered" >&2
+  exit 1
+fi
 
 limit="$(awk -F'\t' -v want="$target" '!/^#/ && $1 == want { print $2 }' "$table")"
 if [[ -z "$limit" ]]; then
