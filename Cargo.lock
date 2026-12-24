@@ -516,7 +516,8 @@ dependencies = [
 [[package]]
 name = "duckdbx"
 version = "0.1.0"
-source = "git+https://github.com/sumimi-dev/duckdbx#1c13e552d2dbd554cd6b34c9d8e92743b446ec44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6a4a8f71baccab641d79ebc715f4abb739d728cdd939591ad08eb574118eb03"
 dependencies = [
  "duckdb",
 ]

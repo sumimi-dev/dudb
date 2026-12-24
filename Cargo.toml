@@ -49,7 +49,12 @@ clap = { version = "4", features = ["derive"] }
 # package behind it is `duckdbx`. One crate, one act: a program that uses
 # DuckDB links the crate that says how the engine is linked — and then it
 # cannot forget, because there is nothing else to depend on.
-duckdb = { version = "0.1", package = "duckdbx", git = "https://github.com/sumimi-dev/duckdbx", default-features = false }
+#
+# **From crates.io** — a git dependency is pinned to a commit ⇒ ⇒ ⇒ so the
+# lock file says a SHA and not a version ⇒ ⇒ ⇒ and a new duckdbx does not
+# arrive until this says so ⇒ ⇒ ⇒ ⇒⇒⇒ **⇒ a version says how far behind it
+# is** ⇒ ⇒ ⇒.
+duckdb = { version = "0.1", package = "duckdbx", default-features = false }
 # Lua drives the data generator (pqt gen) and the query linter's rules.
 mlua = { version = "0.12", features = ["lua54", "vendored", "serde"] }
 serde = { version = "1", features = ["derive"] }
