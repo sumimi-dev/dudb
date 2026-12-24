@@ -99,14 +99,17 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      # **The MSVC tools, for the architecture of the target** — the ARM64
-      # runner with the x64 tools builds x64 code under an ARM64 name, and
-      # the link says "library machine type 'x64' conflicts with target
-      # machine type 'ARM64'".
-      - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
-        with:
-          arch: ${{ matrix.arch || 'x64' }}
+      # **No `msvc-dev-cmd` step** — the runner image already has the MSVC
+      # tools of its own architecture on the PATH ⇒ ⇒ ⇒ and **the action is
+      # what breaks the Windows build** ⇒ ⇒ ⇒: the step puts the tools at
+      # the end of the PATH ⇒ ⇒ ⇒ and Git Bash's own `/usr/bin` comes before
+      # them ⇒ ⇒ ⇒ so `link.exe` resolves to GNU's `link` ⇒ ⇒ ⇒ and the
+      # link says "link.exe returned an unexpected error" ⇒ ⇒ ⇒.
+      #
+      # **Measured**: the v0.1.4 release run failed on both Windows targets
+      # with the action, and the v0.1.3 one passed without it ⇒ ⇒ ⇒ and
+      # `sumimi`'s Windows job passes without it too ⇒ ⇒ ⇒ ⇒⇒⇒ **⇒ a step
+      # that nobody ran is a step that nobody knows** ⇒⇒⇒.
 
       - uses: Swatinem/rust-cache@v2
         with:
