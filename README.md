@@ -21,6 +21,31 @@ DuckDB 2.0 is linked in, so the binary is one self-contained file: copy it and
 run it. (Building it takes a while the first time, because DuckDB is compiled
 from source.)
 
+### Building it with the DuckDB that is already compiled
+
+`cargo install dudb` compiles DuckDB from source, and that is most of the
+build's time. The releases do not: they link the DuckDB that
+[duckdbx](https://github.com/sumimi-dev/duckdbx) compiled once per target and
+published.
+
+```sh
+cargo install duckdbx-cli
+export DUCKDB_LIB_DIR="$(duckdbx fetch --target x86_64-unknown-linux-gnu)"
+export DUCKDB_STATIC=1
+cargo build --release --no-default-features --features duckdb-prebuilt
+```
+
+**Both variables are needed**, and each one that is missing has its own
+error:
+
+| missing | what the build says |
+| --- | --- |
+| `DUCKDB_LIB_DIR` | `DUCKDB_LIB_DIR is not set …` — the build script stops and names the variable |
+| `DUCKDB_STATIC` | `ld: library 'duckdb' not found` (Apple) · `unable to find library -lduckdb` (lld) · `cannot open input file 'duckdb.lib'` (MSVC) |
+
+**When the link fails**, the table of what every linker says is in
+[duckdbx's README](https://github.com/sumimi-dev/duckdbx#when-the-link-fails).
+
 ## Use
 
 ```sh

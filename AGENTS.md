@@ -54,6 +54,31 @@ cargo build --release --no-default-features --features duckdb-prebuilt
 
 ---
 
+## The upgrade
+
+**The layer above is [duckdbx](https://github.com/sumimi-dev/duckdbx)** — it
+compiles the engine and publishes it. **An upgrade of the DuckDB version is
+therefore not this repository's work first** ⇒ ⇒ ⇒ it is duckdbx's ⇒ ⇒ ⇒ and
+this repository moves after it ⇒ ⇒ ⇒.
+
+| # | what | why |
+| --- | --- | --- |
+| 1 | **duckdbx pins the new DuckDB** and compiles it once per target | the package and the bindings have to be the same DuckDB ⇒ ⇒ ⇒ and the build script checks it |
+| 2 | **duckdbx publishes the six targets** — all of them or none | half a release is a release nobody can use |
+| 3 | **`cargo update -p duckdbx` here** | **the dependency is a git one ⇒ ⇒ ⇒ it is pinned to a commit ⇒ ⇒ ⇒ so a new duckdbx does not arrive until this says so** |
+| 4 | **`duckdbx fetch` again** | the package on the disk is the old one ⇒ ⇒ ⇒ and the build stops and says so |
+| 5 | **the six binaries are built and measured** | the limit is on the compressed product ⇒ ⇒ ⇒ 20 MB (Windows 25 MB) ⇒ ⇒ ⇒ and only measuring macOS is not enough |
+
+⇒ ⇒ ⇒ **the drill walks all five on one machine** ⇒ ⇒ ⇒
+`duckdbx/scripts/test-upgrade-drill.sh` ⇒ ⇒ ⇒ — it compiles the engine, serves
+it from that machine, takes it here and in `sumimi`, links it, runs it, and
+measures it ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒ ⇒.
+
+⇒ ⇒ ⇒ **and the guard** ⇒ ⇒ ⇒ a package that is not the DuckDB the lock file
+says **stops the build** ⇒ ⇒ ⇒ with the message that says what to do ⇒ ⇒ ⇒.
+
+---
+
 ## The traps we paid for
 
 - **`/OPT:NOICF` on Windows** — MSVC folds identical code (`/OPT:ICF`, on by

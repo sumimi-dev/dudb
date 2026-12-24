@@ -19,6 +19,29 @@ cargo install dudb
 DuckDB 2.0 是链进去的，所以这个二进制是一个自给自足的文件：拷走就能跑。
 （第一次编要花点时间，DuckDB 是从源码编的。）
 
+### 用已经编好的那个 DuckDB 来编
+
+`cargo install dudb` 是从源码编 DuckDB 的，而那占了整个编译时间的大头。
+发行版不是这样：它们链的是 [duckdbx](https://github.com/sumimi-dev/duckdbx)
+按目标编一次、发出来的那份。
+
+```sh
+cargo install duckdbx-cli
+export DUCKDB_LIB_DIR="$(duckdbx fetch --target x86_64-unknown-linux-gnu)"
+export DUCKDB_STATIC=1
+cargo build --release --no-default-features --features duckdb-prebuilt
+```
+
+**两个变量都要有**，少哪一个，编译器说的都不一样：
+
+| 少了哪个 | 编译时说的是什么 |
+| --- | --- |
+| `DUCKDB_LIB_DIR` | `DUCKDB_LIB_DIR is not set …` —— build script 停住并把变量名说出来 |
+| `DUCKDB_STATIC` | `ld: library 'duckdb' not found`（Apple）· `unable to find library -lduckdb`（lld）· `cannot open input file 'duckdb.lib'`（MSVC） |
+
+**链接失败时**，每个链接器各说各的那张表在
+[duckdbx 的 README](https://github.com/sumimi-dev/duckdbx#when-the-link-fails) 里。
+
 ## 用
 
 ```sh
