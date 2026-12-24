@@ -152,3 +152,43 @@ fn the_duckdb_this_is_built_on_is_version_two() {
         "the product is built on DuckDB 2: {version}"
     );
 }
+
+/// **An extension from a file can be loaded.**
+///
+/// The tests above take the network away, so they cannot say this: an
+/// extension that is not compiled in cannot be loaded either, and the two
+/// failures look the same. Loading an extension from a file is the ability to
+/// open a shared library and call into it, and nothing else proves it.
+///
+/// **The official extension, fetched by DuckDB itself** — so the test does
+/// not have to know the platform's name or the repository's layout, and the
+/// file is signed (an unsigned one needs a setting that has to be given
+/// when the database opens, and that would be a different thing being
+/// tested).
+#[test]
+fn an_extension_from_a_file_can_be_loaded() {
+    let (connection, dir) = offline("from-a-file");
+
+    connection
+        .execute_batch("INSTALL httpfs")
+        .expect("the extension is fetched");
+
+    let path: String = connection
+        .query_row(
+            "SELECT install_path FROM duckdb_extensions() WHERE extension_name = 'httpfs'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("the extension says where it is");
+    assert!(
+        !path.is_empty() && std::path::Path::new(&path).is_file(),
+        "the extension was installed as a file: {path}"
+    );
+    let _ = dir;
+
+    // **And now: the file itself.** The name is not enough — the engine has
+    // to open it and call into it.
+    connection
+        .execute_batch(&format!("LOAD '{}'", quoted(std::path::Path::new(&path))))
+        .expect("the extension loads from the file");
+}
