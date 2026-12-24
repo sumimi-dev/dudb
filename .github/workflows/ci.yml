@@ -63,18 +63,26 @@ jobs:
       # depend on the crate that carries the link instructions, and what each
       # one is supposed to do.
       #
-      # **The script comes from the version this package depends on** — the
-      # revision in the lock file, not the head of the repository.
+      # **The script comes from the version this package depends on** — not
+      # the head of the repository ⇒ ⇒ ⇒ and where the version comes from
+      # depends on where the crate comes from: a git dependency is pinned to
+      # a commit, and one from crates.io is pinned to a version ⇒ ⇒ ⇒ and
+      # the version has a tag ⇒ ⇒ ⇒.
       - name: Every shape of a consumer behaves as documented
         shell: bash
         run: |
           set -euo pipefail
           rev="$(awk '/^name = "duckdbx"/{found=1} found && /^source = "git/{print; exit}' Cargo.lock | sed -E 's/.*#([0-9a-f]+)".*/\1/')"
-          if [ -z "$rev" ]; then
-            echo "the lock file does not say which duckdbx this is" >&2
-            exit 1
+          if [ -n "$rev" ]; then
+            echo "the duckdbx of this build: the commit $rev"
+          else
+            rev="crate-v$(awk '/^name = "duckdbx"/{found=1} found && /^version =/{gsub(/^version = /,""); gsub(/"/,""); print; exit}' Cargo.lock)"
+            if [ -z "$rev" ]; then
+              echo "the lock file does not say which duckdbx this is" >&2
+              exit 1
+            fi
+            echo "the duckdbx of this build: the tag $rev"
           fi
-          echo "the duckdbx of this build: $rev"
           git clone --quiet https://github.com/sumimi-dev/duckdbx "$RUNNER_TEMP/duckdbx"
           git -C "$RUNNER_TEMP/duckdbx" checkout --quiet "$rev"
           "$RUNNER_TEMP/duckdbx/scripts/test-consumer-contract.sh" "$DUCKDB_LIB_DIR"
