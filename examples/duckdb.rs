@@ -24,7 +24,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count: i64 = connection.query_row("SELECT count(*) FROM t", [], |row| row.get(0))?;
     println!("the table has {count} rows");
 
-    let name: String = connection.query_row("SELECT name FROM t WHERE id = 2", [], |row| row.get(0))?;
+    let name: String =
+        connection.query_row("SELECT name FROM t WHERE id = 2", [], |row| row.get(0))?;
     println!("the second row is {name}");
 
     Ok(())
