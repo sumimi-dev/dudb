@@ -25,7 +25,15 @@ pub fn extension_platform() -> &'static str {
 /// that publishes one for every platform we build for, and it is unsigned
 /// (which is the point).
 pub fn unsigned_extension(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("dudb-unsigned-{name}"));
+    // **A directory of its own for every call** — the tests run in parallel,
+    // and two of them fetch the same extension at the same time ⇒ ⇒ ⇒ one
+    // would delete the file the other is downloading.
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let serial = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "dudb-unsigned-{name}-{}-{serial}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("the directory is made");
     let file = dir.join("spinip.duckdb_extension");
