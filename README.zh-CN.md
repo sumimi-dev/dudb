@@ -131,6 +131,15 @@ dudb ext list
 什么设置；自己编的扩展没有签名，要在**开库的时候**给
 `allow_unsigned_extensions`（之后再 `SET` 是不行的）。
 
+```sh
+dudb --allow-unsigned-extensions sql "LOAD '/path/to/thing.duckdb_extension'"
+# 没有地方放参数的服务，用环境变量：
+DUCKDB_ALLOW_UNSIGNED_EXTENSIONS=1 dudb sql "LOAD '/path/to/thing.duckdb_extension'"
+```
+
+这个开关默认是关的，对官方扩展没有任何影响。没签名的扩展被拒绝时，dudb 会把
+「怎么加载它」说出来 —— DuckDB 自己的那句话不会。
+
 ### 服务与讲 MCP
 
 `dudb serve` 开一扇带 JSON API 的 HTTP 门：`GET /health` · `GET /tables` ·

@@ -4,16 +4,25 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use duckdb::types::{TimeUnit, Value};
-use duckdb::Connection;
+use duckdb::{Config, Connection};
 use serde_json::{Map, Value as Json};
 
 /// Open a database file, or an in-memory one when there is no path.
-pub fn open(path: Option<&Path>) -> Result<Connection> {
+///
+/// **The unsigned extensions** — DuckDB takes `allow_unsigned_extensions`
+/// when the database is *opened* (a later `SET` is refused: "Cannot change
+/// allow_unsigned_extensions setting while database is running") ⇒ ⇒ ⇒ so it
+/// has to reach the open call, not a query afterwards ⇒ ⇒ ⇒ and every
+/// command goes through here ⇒ ⇒ ⇒ so the switch is in one place ⇒ ⇒ ⇒.
+pub fn open(path: Option<&Path>, allow_unsigned: bool) -> Result<Connection> {
+    let mut config = Config::default();
+    if allow_unsigned {
+        config = config.allow_unsigned_extensions()?;
+    }
     match path {
-        Some(path) => {
-            Connection::open(path).with_context(|| format!("open the database {}", path.display()))
-        }
-        None => Ok(Connection::open_in_memory()?),
+        Some(path) => Connection::open_with_flags(path, config)
+            .with_context(|| format!("open the database {}", path.display())),
+        None => Ok(Connection::open_in_memory_with_flags(config)?),
     }
 }
 

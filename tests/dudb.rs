@@ -7,7 +7,7 @@ use dudb::sql;
 use dudb::validate;
 
 fn connection() -> duckdb::Connection {
-    let connection = db::open(None).expect("the database opens");
+    let connection = db::open(None, false).expect("the database opens");
     connection
         .execute_batch("CREATE TABLE a AS SELECT range AS id FROM range(100);")
         .expect("the table is created");

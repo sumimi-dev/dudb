@@ -3,6 +3,8 @@
 //! Every command is run the way a program runs it: as a process, with its
 //! exit code, its stdout and its stderr.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -424,6 +426,47 @@ fn info_says_which_database_it_cannot_open() {
     assert!(
         !stderr(&output).is_empty(),
         "the error is on stderr: {}",
+        stderr(&output)
+    );
+}
+
+// ---------------------------------------------------------------- extensions
+
+/// **The refusal names the way out.**
+///
+/// DuckDB's own message says that unsigned extensions are disabled by
+/// configuration, and it does not say how to turn that on ⇒ ⇒ ⇒ so dudb
+/// says it ⇒ ⇒ ⇒ an operator who named a file on their own disk should not
+/// have to read the source to find out.
+#[test]
+fn the_refusal_of_an_unsigned_extension_names_the_way_out() {
+    let file = common::unsigned_extension("cli-refusal");
+    let path = text(&file);
+
+    let output = dudb(&["sql", &format!("LOAD '{path}'")]);
+    assert!(
+        !output.status.success(),
+        "the extension is refused without the switch"
+    );
+    let message = stderr(&output);
+    assert!(
+        message.contains("allow_unsigned_extensions"),
+        "the refusal names the setting: {message}"
+    );
+    assert!(
+        message.contains("--allow-unsigned-extensions"),
+        "the refusal names the flag: {message}"
+    );
+
+    // **And with the switch it loads.**
+    let output = dudb(&[
+        "--allow-unsigned-extensions",
+        "sql",
+        &format!("LOAD '{path}'"),
+    ]);
+    assert!(
+        output.status.success(),
+        "the extension loads when the operator asks for it: {}",
         stderr(&output)
     );
 }

@@ -141,6 +141,16 @@ setting; an extension you built yourself is not, and it needs
 `allow_unsigned_extensions` **when the database is opened** — a later `SET`
 is refused.
 
+```sh
+dudb --allow-unsigned-extensions sql "LOAD '/path/to/thing.duckdb_extension'"
+# or, for a service that has no place for flags:
+DUCKDB_ALLOW_UNSIGNED_EXTENSIONS=1 dudb sql "LOAD '/path/to/thing.duckdb_extension'"
+```
+
+The switch is off by default, and it changes nothing for the official
+extensions. When an unsigned extension is refused, dudb says how to load it
+anyway — DuckDB's own message does not.
+
 ### Serving and speaking MCP
 
 `dudb serve` opens an HTTP door with a JSON API: `GET /health`, `GET /tables`,

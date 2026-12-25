@@ -10,7 +10,7 @@ use dudb::validate;
 use serde_json::json;
 
 fn connection() -> duckdb::Connection {
-    let connection = db::open(None).expect("the database opens");
+    let connection = db::open(None, false).expect("the database opens");
     connection
         .execute_batch(
             "CREATE TABLE a AS SELECT range AS id FROM range(100);\
@@ -299,8 +299,8 @@ end
 fn the_generator_makes_the_same_rows_every_time() {
     // **A fixture** — the generator's output is what other tools read, so the
     // same script has to make the same table.
-    let first = db::open(None).expect("the database opens");
-    let second = db::open(None).expect("the database opens");
+    let first = db::open(None, false).expect("the database opens");
+    let second = db::open(None, false).expect("the database opens");
     gen::generate(&first, SCRIPT, "made").expect("the script runs");
     gen::generate(&second, SCRIPT, "made").expect("the script runs");
 
@@ -455,7 +455,7 @@ fn json_prints_the_rows_as_objects() {
 
 /// The value the query answers with, as dudb prints it.
 fn value(query: &str) -> serde_json::Value {
-    let connection = db::open(None).expect("the database opens");
+    let connection = db::open(None, false).expect("the database opens");
     let (table, _) = sql::run(&connection, query, None).expect("the query runs");
     table.rows[0][0].clone()
 }

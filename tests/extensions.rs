@@ -7,6 +7,8 @@
 //! (no auto-install, no auto-load, an empty extension directory) and only then
 //! ask for Parquet.
 
+mod common;
+
 use dudb::db;
 use dudb::sql;
 use serde_json::json;
@@ -45,7 +47,7 @@ fn offline(name: &str) -> (duckdb::Connection, std::path::PathBuf) {
     let extensions = dir.join("extensions");
     std::fs::create_dir_all(&extensions).expect("the extension directory is made");
 
-    let connection = db::open(None).expect("the database opens");
+    let connection = db::open(None, false).expect("the database opens");
     connection
         .execute_batch(&format!(
             "SET autoinstall_known_extensions=false;\
@@ -144,7 +146,7 @@ fn nothing_is_installed_from_a_repository() {
 
 #[test]
 fn the_duckdb_this_is_built_on_is_version_two() {
-    let connection = db::open(None).expect("the database opens");
+    let connection = db::open(None, false).expect("the database opens");
     let (table, _) = sql::run(&connection, "SELECT version()", None).expect("the query runs");
     let version = table.rows[0][0].as_str().unwrap_or_default().to_string();
     assert!(
@@ -191,4 +193,45 @@ fn an_extension_from_a_file_can_be_loaded() {
     connection
         .execute_batch(&format!("LOAD '{}'", quoted(std::path::Path::new(&path))))
         .expect("the extension loads from the file");
+}
+
+/// **An unsigned extension loads when the operator asks for it.**
+///
+/// DuckDB takes `allow_unsigned_extensions` when the database is *opened* —
+/// a later `SET` is refused ("Cannot change allow_unsigned_extensions
+/// setting while database is running") ⇒ ⇒ ⇒ so the switch has to reach
+/// the open call, and every command goes through one.
+#[test]
+fn an_unsigned_extension_loads_when_the_operator_asks_for_it() {
+    let file = common::unsigned_extension("loads");
+    let connection = db::open(None, true).expect("the database opens");
+    connection
+        .execute_batch(&format!("LOAD '{}'", quoted(&file)))
+        .expect("the unsigned extension loads from the file");
+
+    // **And it is the extension it claims to be** — the ability is not just
+    // "the file opened".
+    let (table, _) =
+        sql::run(&connection, "SELECT spinip_version()", None).expect("the extension answers");
+    let version = table.rows[0][0].as_str().unwrap_or_default().to_string();
+    assert!(
+        version.contains("spinip"),
+        "the extension that answered is the one that was loaded: {version}"
+    );
+}
+
+/// **And without the switch it is refused** — with the message that names
+/// the way out.
+#[test]
+fn an_unsigned_extension_is_refused_without_the_switch() {
+    let file = common::unsigned_extension("refused");
+    let connection = db::open(None, false).expect("the database opens");
+    let error = connection
+        .execute_batch(&format!("LOAD '{}'", quoted(&file)))
+        .expect_err("an unsigned extension is refused without the switch");
+    let message = error.to_string();
+    assert!(
+        message.contains("allow_unsigned_extensions"),
+        "the refusal names the setting: {message}"
+    );
 }

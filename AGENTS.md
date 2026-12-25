@@ -54,6 +54,34 @@ cargo build --release --no-default-features --features duckdb-prebuilt
 
 ---
 
+## The unsigned extensions
+
+**The engine can open an extension and call into it.** That ability is in the
+engine, and the DuckDB that duckdbx publishes carries it — the package's own
+check loads the official extension from the disk, with the network taken away.
+
+**The official extensions are signed**, so they load without a setting. An
+extension an operator built themselves arrives as a file, and it is not
+signed ⇒ ⇒ ⇒ DuckDB refuses it unless `allow_unsigned_extensions` is given
+**when the database is opened** (a later `SET` is refused: "Cannot change
+allow_unsigned_extensions setting while database is running") ⇒ ⇒ ⇒.
+
+**So the switch reaches the open call** ⇒ ⇒ ⇒ and every command opens its
+database in one place (`db::open`) ⇒ ⇒ ⇒ so the switch is in one place too
+⇒ ⇒ ⇒.
+
+| shape | what it is |
+|---|---|
+| `--allow-unsigned-extensions` | the flag; off by default; the operator says it out loud, once |
+| `DUCKDB_ALLOW_UNSIGNED_EXTENSIONS=1` | the same switch for a service that has no place for flags |
+
+**And the refusal names the way out.** DuckDB's own message says that
+unsigned extensions are disabled by configuration, and it does not say how to
+turn that on ⇒ ⇒ ⇒ an operator who named a file on their own disk should not
+have to read the source to find out ⇒ ⇒ ⇒.
+
+---
+
 ## The upgrade
 
 **The layer above is [duckdbx](https://github.com/sumimi-dev/duckdbx)** — it

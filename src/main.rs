@@ -35,6 +35,15 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
 
+    /// Allow an extension that is not signed.
+    ///
+    /// DuckDB takes this when the database is opened, and only the official
+    /// extensions are signed. The environment variable
+    /// DUCKDB_ALLOW_UNSIGNED_EXTENSIONS=1 says the same thing, for a
+    /// service that has no place for flags.
+    #[arg(long, global = true)]
+    allow_unsigned_extensions: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -111,8 +120,37 @@ enum ExtAction {
     List,
 }
 
-fn main() -> Result<()> {
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error:#}");
+        // **The way out** — DuckDB's own message says that unsigned
+        // extensions are disabled by configuration, and it does not say how
+        // to turn that on. An operator who named a file on their own disk
+        // should not have to read the source to find out.
+        if format!("{error:#}").contains("allow_unsigned_extensions") {
+            eprintln!();
+            eprintln!("the extension is not signed, and unsigned extensions are off.");
+            eprintln!("to load it anyway: dudb --allow-unsigned-extensions");
+            eprintln!("                   or: DUCKDB_ALLOW_UNSIGNED_EXTENSIONS=1");
+        }
+        std::process::exit(1);
+    }
+}
+
+/// **The unsigned extensions** — the flag, or the environment variable.
+fn allow_unsigned(cli: &Cli) -> bool {
+    if cli.allow_unsigned_extensions {
+        return true;
+    }
+    match std::env::var("DUCKDB_ALLOW_UNSIGNED_EXTENSIONS") {
+        Ok(value) => !value.is_empty() && value != "0",
+        Err(_) => false,
+    }
+}
+
+fn run() -> Result<()> {
     let cli = Cli::parse();
+    let allow_unsigned = allow_unsigned(&cli);
     let mut out = std::io::stdout().lock();
 
     match cli.command {
@@ -121,7 +159,7 @@ fn main() -> Result<()> {
             format,
             limit,
         } => {
-            let connection = db::open(cli.db.as_deref())?;
+            let connection = db::open(cli.db.as_deref(), allow_unsigned)?;
             let (table, elapsed) = sql::run(&connection, &query, limit)?;
             if cli.json {
                 writeln!(
@@ -140,7 +178,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Lint { query } => {
-            let connection = db::open(cli.db.as_deref())?;
+            let connection = db::open(cli.db.as_deref(), allow_unsigned)?;
             let findings = lint::lint(&connection, &query)?;
             if cli.json {
                 writeln!(
@@ -169,7 +207,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Validate { files } => {
-            let connection = db::open(cli.db.as_deref())?;
+            let connection = db::open(cli.db.as_deref(), allow_unsigned)?;
             let mut outcomes = Vec::new();
             for file in &files {
                 outcomes.push((file.clone(), validate::run_file(&connection, file)?));
@@ -217,7 +255,7 @@ fn main() -> Result<()> {
             out: target,
             table,
         } => {
-            let connection = db::open(cli.db.as_deref())?;
+            let connection = db::open(cli.db.as_deref(), allow_unsigned)?;
             let source = std::fs::read_to_string(&script)
                 .with_context(|| format!("read {}", script.display()))?;
             let generated = gen::generate(&connection, &source, &table)?;
@@ -268,15 +306,15 @@ fn main() -> Result<()> {
             }
         }
         Command::Serve { host, port } => {
-            let connection = Arc::new(Mutex::new(db::open(cli.db.as_deref())?));
+            let connection = Arc::new(Mutex::new(db::open(cli.db.as_deref(), allow_unsigned)?));
             serve::serve(connection, &host, port)?;
         }
         Command::Mcp => {
-            let connection = Arc::new(Mutex::new(db::open(cli.db.as_deref())?));
+            let connection = Arc::new(Mutex::new(db::open(cli.db.as_deref(), allow_unsigned)?));
             mcp::serve(connection)?;
         }
         Command::Ext { action } => {
-            let connection = db::open(cli.db.as_deref())?;
+            let connection = db::open(cli.db.as_deref(), allow_unsigned)?;
             match action {
                 ExtAction::Install { name } => {
                     connection.execute_batch(&format!("INSTALL {name}"))?;
@@ -296,7 +334,7 @@ fn main() -> Result<()> {
             }
         }
         Command::Info => {
-            let connection = db::open(cli.db.as_deref())?;
+            let connection = db::open(cli.db.as_deref(), allow_unsigned)?;
             let version =
                 connection.query_row("SELECT version()", [], |row| row.get::<_, String>(0))?;
             if cli.json {
