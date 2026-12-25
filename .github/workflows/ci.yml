@@ -46,6 +46,13 @@ jobs:
       # breaks the release too.
       - name: The prebuilt DuckDB
         shell: bash
+        # **The token** — the tool that takes a package asks GitHub for it,
+        # and an anonymous client has a small rate limit ⇒ ⇒ ⇒ so a busy
+        # hour fails the job with a 404 that says nothing ⇒ ⇒ ⇒ (measured:
+        # dudb's v0.1.5 release run said "the manifest is not there", and it
+        # was there).
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cargo install --locked --git https://github.com/sumimi-dev/duckdbx duckdbx-cli
@@ -122,6 +129,11 @@ jobs:
 
       - name: The prebuilt DuckDB
         shell: bash
+        # **The token** — the same reason as the other one: the tool that
+        # takes a package asks GitHub for it, and an anonymous client has a
+        # small rate limit.
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           DUCKDB_LIB_DIR="$(duckdbx fetch --prerelease --target aarch64-unknown-linux-gnu)"
