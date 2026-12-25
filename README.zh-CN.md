@@ -125,6 +125,12 @@ dudb ext install httpfs
 dudb ext list
 ```
 
+引擎能打开一个扩展并调用它 —— 这个能力在引擎里，而
+[duckdbx](https://github.com/sumimi-dev/duckdbx) 发出来的那个 DuckDB 带着它
+（包自己的检查会在断网时加载一个）。官方的扩展是**签过名的**，所以加载时不需要
+什么设置；自己编的扩展没有签名，要在**开库的时候**给
+`allow_unsigned_extensions`（之后再 `SET` 是不行的）。
+
 ### 服务与讲 MCP
 
 `dudb serve` 开一扇带 JSON API 的 HTTP 门：`GET /health` · `GET /tables` ·
@@ -146,6 +152,10 @@ git push origin v0.1.2
 
 GitHub Actions 接着把 crate 发到 crates.io，为 macOS、Linux 与 Windows 编出二进制，
 放进一个 GitHub Release。
+
+**这些二进制链的是 [duckdbx](https://github.com/sumimi-dev/duckdbx) 发出来的那个
+DuckDB** —— 在那边按目标编一次，发之前先检查过。发版这边自己不编 DuckDB，也没有
+兜底：悄悄自己编了一份引擎的发版，就不是本来要发的那一版。
 
 ## 许可
 

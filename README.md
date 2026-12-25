@@ -133,6 +133,14 @@ dudb ext install httpfs
 dudb ext list
 ```
 
+The engine can open an extension and call into it — that ability is in the
+engine, and the DuckDB that [duckdbx](https://github.com/sumimi-dev/duckdbx)
+publishes carries it (the package's own check loads one, with the network
+taken away). The official extensions are **signed**, so they load without a
+setting; an extension you built yourself is not, and it needs
+`allow_unsigned_extensions` **when the database is opened** — a later `SET`
+is refused.
+
 ### Serving and speaking MCP
 
 `dudb serve` opens an HTTP door with a JSON API: `GET /health`, `GET /tables`,
@@ -155,6 +163,13 @@ git push origin v0.1.0
 
 GitHub Actions then publishes the crate to crates.io, builds the binaries for
 macOS, Linux and Windows, and puts them in a GitHub release.
+
+**The binaries take the DuckDB that
+[duckdbx](https://github.com/sumimi-dev/duckdbx) published** — compiled
+there once per target, and checked there before it is published. The
+releases do not compile DuckDB themselves, and there is no fallback: a
+release that quietly compiled its own engine would not be the release that
+was meant.
 
 ## License
 
