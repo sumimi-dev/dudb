@@ -515,9 +515,9 @@ dependencies = [
 
 [[package]]
 name = "duckdbx"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d6a4a8f71baccab641d79ebc715f4abb739d728cdd939591ad08eb574118eb03"
+checksum = "687c26fda432835c139c2a7e63b0830145cef54a473454417b57f6203802c415"
 dependencies = [
  "duckdb",
 ]
