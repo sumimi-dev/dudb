@@ -167,8 +167,7 @@ nothing about the library: DuckDB fetches the extension it is missing.
 |---|---|
 | `src/` | the library and the binary: `db`, `gen`, `lint`, `mcp`, `output`, `serve`, `sql`, `validate` |
 | `build.rs` | the two DuckDB builds are exclusive, and the Windows link needs `/OPT:NOICF` |
-| `scripts/macos-cross-build.sh` | the macOS binaries, cross-built with zig |
-| `scripts/macos-frameworks/` | the three framework stubs the binary links (not one byte of Apple's SDK is in this repository) |
+| **layer 0's** `scripts/macos-cross-build.sh` | the macOS binaries, cross-built with zig ⇒ ⇒ ⇒ **it lives in `duckdbx`** (the repository that owns the engine) ⇒ ⇒ ⇒ ⇒⇒⇒ **⇒ ⇒ ⇒ and the framework stubs are beside it** (not one byte of Apple's SDK is in any of these repositories) ⇒⇒⇒ |
 | `.github/workflows/ci.yml` | the tests |
 | `.github/workflows/release.yml` | the binaries |
 | `.github/workflows/publish-crates.yml` | the crate on crates.io |

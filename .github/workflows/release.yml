@@ -102,6 +102,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # **The tooling** — the macOS cross build lives in layer 0 ⇒ ⇒ ⇒ the
+      # repository that owns the engine ⇒ ⇒ ⇒ ⇒⇒⇒ **⇒ ⇒ ⇒ so it is checked
+      # out here and its script is called** ⇒ ⇒ ⇒ ⇒⇒⇒ **⇒ ⇒ ⇒ and this
+      # repository keeps no copy of it** ⇒⇒⇒.
+      - uses: actions/checkout@v4
+        with:
+          repository: sumimi-dev/duckdbx
+          path: duckdbx
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -206,7 +215,10 @@ jobs:
           export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry=/cargo --remap-path-prefix=${GITHUB_WORKSPACE:-$PWD}=/src"
 
           if [ "${{ matrix.cross }}" = "true" ]; then
-            ./scripts/macos-cross-build.sh ${{ matrix.target }} --no-default-features --features duckdb-prebuilt
+            # **Layer 0's script** — it builds what this repository builds
+            # ⇒ ⇒ ⇒ the product and the features are said here ⇒ ⇒ ⇒ ⇒⇒⇒
+            # **⇒ ⇒ ⇒ and the build directory is this repository** ⇒⇒⇒.
+            ./duckdbx/scripts/macos-cross-build.sh ${{ matrix.target }} . --bin dudb --no-default-features --features duckdb-prebuilt
           else
             cargo build --release --locked --no-default-features --features duckdb-prebuilt --target ${{ matrix.target }}
           fi
